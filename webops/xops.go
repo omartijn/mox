@@ -479,8 +479,8 @@ func (x XOps) MessageMoveTx(ctx context.Context, log mlog.Log, acc *store.Accoun
 		nm.UID = mbDst.UIDNext
 		err := mbDst.UIDNextAdd(1)
 		x.Checkf(ctx, err, "adding uid")
+		// Keep CreateSeq, for JMAP the message is not new, see store.Message.
 		nm.ModSeq = *modseq
-		nm.CreateSeq = *modseq
 		nm.SaveDate = &now
 		if nm.IsReject && nm.MailboxDestinedID != 0 {
 			// Incorrectly delivered to Rejects mailbox. Adjust MailboxOrigID so this message
@@ -503,6 +503,7 @@ func (x XOps) MessageMoveTx(ctx context.Context, log mlog.Log, acc *store.Accoun
 		mbSrc.Sub(om.MailboxCounts())
 		om.ID = 0
 		om.Expunged = true
+		om.CreateSeq = *modseq // Never visible to JMAP, see store.Message.
 		om.ModSeq = *modseq
 		om.TrainedJunk = nil
 		err = tx.Insert(&om)

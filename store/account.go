@@ -425,6 +425,11 @@ type Message struct {
 	// always <= ModSeq. If Expunged is set, the message has been removed and should not
 	// be returned to the user. In this case, ModSeq is the Seq where the message is
 	// removed, and will never be changed again.
+	// When a message is moved to another mailbox, it keeps its ID and CreateSeq: For
+	// JMAP, a move is a change of an existing message, not a new message. The
+	// expunged record inserted for the old mailbox gets a new ID and has CreateSeq
+	// set to its ModSeq, so JMAP sees it as created and removed at the same time,
+	// i.e. never visible.
 	// We have an index on both ModSeq (for JMAP that synchronizes per account) and
 	// MailboxID+ModSeq (for IMAP that synchronizes per mailbox).
 	// The index on CreateSeq helps efficiently finding created messages for JMAP.

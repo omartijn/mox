@@ -60,3 +60,23 @@ type Thread struct {
 	ID       string   `json:"id"`
 	EmailIDs []string `json:"emailIds"` // Sorted by receivedAt, oldest first.
 }
+
+// EmailAddress is a parsed address from a header field. ../rfc/8621:1519
+type EmailAddress struct {
+	Name  *string `json:"name"` // Display name, or comment following the address. Nil if absent.
+	Email string  `json:"email"`
+}
+
+// EmailAddressGroup is a group of addresses from a header field. Addresses that
+// are not in a group are in a group with a nil name. ../rfc/8621:1631
+type EmailAddressGroup struct {
+	Name      *string        `json:"name"`
+	Addresses []EmailAddress `json:"addresses"`
+}
+
+// EmailHeader is a header field of a message, with its value in raw form.
+// ../rfc/8621:1778
+type EmailHeader struct {
+	Name  string `json:"name"` // With capitalization as in message.
+	Value string `json:"value"`
+}

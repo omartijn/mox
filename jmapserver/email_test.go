@@ -124,7 +124,37 @@ func TestEmail(t *testing.T) {
 		"keywords":   map[string]any{"$seen": true, "$flagged": true, "custom": true},
 		"size":       float64(m1.Size),
 		"receivedAt": "2026-12-14T09:20:30Z",
+		"messageId":  []any{"m1@mox.example"},
+		"inReplyTo":  nil,
+		"references": nil,
+		"sender":     nil,
+		"from":       []any{map[string]any{"name": nil, "email": "other@mox.example"}},
+		"to":         nil,
+		"cc":         nil,
+		"bcc":        nil,
+		"replyTo":    nil,
+		"subject":    "hi",
+		"sentAt":     nil,
 	}})
+
+	// Header properties.
+	tcall1(t, s, "Email/get", `{"accountId": "`+accID+`", "ids": ["`+e3+`"], "properties": ["headers", "inReplyTo", "header:subject", "header:X-Missing:all", "header:From:asGroupedAddresses:all"]}`, &resp)
+	tcompare(t, resp.List, []map[string]any{{
+		"id": e3,
+		"headers": []any{
+			map[string]any{"name": "From", "value": " <mjl@mox.example>"},
+			map[string]any{"name": "Subject", "value": " Re: hi"},
+			map[string]any{"name": "Message-Id", "value": " <m3@mox.example>"},
+			map[string]any{"name": "In-Reply-To", "value": " <m1@mox.example>"},
+		},
+		"inReplyTo":            []any{"m1@mox.example"},
+		"header:subject":       " Re: hi",
+		"header:X-Missing:all": []any{},
+		"header:From:asGroupedAddresses:all": []any{
+			[]any{map[string]any{"name": nil, "addresses": []any{map[string]any{"name": nil, "email": "mjl@mox.example"}}}},
+		},
+	}})
+	tcallErr(t, s, "Email/get", `{"accountId": "`+accID+`", "ids": [], "properties": ["header:From:asText"]}`, jmap.ErrorInvalidArguments)
 
 	// Specific properties.
 	tcall1(t, s, "Email/get", `{"accountId": "`+accID+`", "ids": ["`+e2+`"], "properties": ["keywords"]}`, &resp)

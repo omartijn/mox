@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"slices"
 	"time"
 
 	"xmjl.nl/bstore"
@@ -85,14 +87,47 @@ func formatUTCDate(t time.Time) string {
 	return t.UTC().Truncate(time.Second).Format("2006-01-02T15:04:05Z")
 }
 
-// Properties of an email that can be fetched. ../rfc/8621:1239
+// Properties of an email that can be fetched, in addition to "header:..."
+// properties. ../rfc/8621:1239
 //
-// todo: header properties, body properties.
-var emailProperties = []string{"id", "blobId", "threadId", "mailboxIds", "keywords", "size", "receivedAt"}
+// todo: body properties.
+var emailProperties = []string{"id", "blobId", "threadId", "mailboxIds", "keywords", "size", "receivedAt", "headers", "messageId", "inReplyTo", "references", "sender", "from", "to", "cc", "bcc", "replyTo", "subject", "sentAt"}
 
 // Properties returned when the request does not specify properties. Not all
 // properties, the body structure is not included. ../rfc/8621:2360
-var emailDefaultProperties = []string{"id", "blobId", "threadId", "mailboxIds", "keywords", "size", "receivedAt"}
+var emailDefaultProperties = []string{"id", "blobId", "threadId", "mailboxIds", "keywords", "size", "receivedAt", "messageId", "inReplyTo", "references", "sender", "from", "to", "cc", "bcc", "replyTo", "subject", "sentAt"}
+
+// Convenience properties for header fields in a parsed form. ../rfc/8621:1858
+var emailHeaderProperties = map[string]headerProperty{
+	"messageId":  {"message-id", formMessageIDs, false},
+	"inReplyTo":  {"in-reply-to", formMessageIDs, false},
+	"references": {"references", formMessageIDs, false},
+	"sender":     {"sender", formAddresses, false},
+	"from":       {"from", formAddresses, false},
+	"to":         {"to", formAddresses, false},
+	"cc":         {"cc", formAddresses, false},
+	"bcc":        {"bcc", formAddresses, false},
+	"replyTo":    {"reply-to", formAddresses, false},
+	"subject":    {"subject", formText, false},
+	"sentAt":     {"date", formDate, false},
+}
+
+// xcheckEmailProperties checks the requested properties, which can include
+// "header:..." properties.
+func xcheckEmailProperties(properties []string) []string {
+	var l []string
+	for _, p := range properties {
+		if _, ok := parseHeaderProperty(p); ok {
+			continue
+		}
+		l = append(l, p)
+	}
+	xcheckProperties(l, emailProperties)
+	if !slices.Contains(properties, "id") {
+		properties = append([]string{"id"}, properties...)
+	}
+	return properties
+}
 
 // EmailGetRequest is the request for Email/get, with additional arguments.
 // ../rfc/8621:2309
@@ -105,8 +140,35 @@ type emailGetRequest struct {
 	MaxBodyValueBytes   int64    `json:"maxBodyValueBytes"`
 }
 
+// xmessageHeaderFields returns the header fields of a message.
+func (ar *apiRequest) xmessageHeaderFields(m store.Message) []headerField {
+	mr := ar.acc.MessageReader(m)
+	defer func() {
+		err := mr.Close()
+		ar.log.Check(err, "closing message reader")
+	}()
+	p, err := m.LoadPart(mr)
+	if err != nil {
+		panic(fmt.Errorf("load message part: %v", err))
+	}
+	header, err := io.ReadAll(p.HeaderReader())
+	if err != nil {
+		panic(fmt.Errorf("reading message header: %v", err))
+	}
+	return parseHeaderFields(header)
+}
+
 // emailProps returns the requested properties for a message.
-func emailProps(m store.Message, properties []string) map[string]any {
+func (ar *apiRequest) emailProps(m store.Message, properties []string) map[string]any {
+	// Header fields are only read from the message file when needed.
+	var fields []headerField
+	headers := func() []headerField {
+		if fields == nil {
+			fields = ar.xmessageHeaderFields(m)
+		}
+		return fields
+	}
+
 	r := map[string]any{}
 	for _, p := range properties {
 		switch p {
@@ -125,8 +187,21 @@ func emailProps(m store.Message, properties []string) map[string]any {
 			r[p] = m.Size
 		case "receivedAt":
 			r[p] = formatUTCDate(m.Received)
+		case "headers":
+			l := []jmap.EmailHeader{}
+			for _, f := range headers() {
+				l = append(l, jmap.EmailHeader{Name: f.Name, Value: headerRaw(f.Raw)})
+			}
+			r[p] = l
 		default:
-			panic(fmt.Sprintf("unknown property %q", p))
+			if hp, ok := emailHeaderProperties[p]; ok {
+				r[p] = hp.value(headers())
+			} else if hp, ok := parseHeaderProperty(p); ok {
+				// Property name in response must be the same as in the request. ../rfc/8621:2425
+				r[p] = hp.value(headers())
+			} else {
+				panic(fmt.Sprintf("unknown property %q", p))
+			}
 		}
 	}
 	return r
@@ -140,7 +215,7 @@ func methodEmailGet(ar *apiRequest, args json.RawMessage) any {
 	if req.Properties == nil {
 		req.Properties = emailDefaultProperties
 	}
-	properties := xcheckProperties(req.Properties, emailProperties)
+	properties := xcheckEmailProperties(req.Properties)
 	if req.MaxBodyValueBytes < 0 {
 		xmethodErrorf(jmap.ErrorInvalidArguments, "maxBodyValueBytes must be >= 0")
 	}
@@ -169,7 +244,7 @@ func methodEmailGet(ar *apiRequest, args json.RawMessage) any {
 				xmethodErrorf(jmap.ErrorRequestTooLarge, "too many emails, max %d, request by id", maxObjectsInGet)
 			}
 			for _, m := range l {
-				resp.List = append(resp.List, emailProps(m, properties))
+				resp.List = append(resp.List, ar.emailProps(m, properties))
 			}
 			return
 		}
@@ -190,7 +265,7 @@ func methodEmailGet(ar *apiRequest, args json.RawMessage) any {
 				resp.NotFound = append(resp.NotFound, id)
 				continue
 			}
-			resp.List = append(resp.List, emailProps(m, properties))
+			resp.List = append(resp.List, ar.emailProps(m, properties))
 		}
 	})
 	return resp

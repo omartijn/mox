@@ -206,6 +206,11 @@ const (
 
 	// For /changes. ../rfc/8620:1826
 	ErrorCannotCalculateChanges = "cannotCalculateChanges"
+
+	// For /query. ../rfc/8620:2619
+	ErrorAnchorNotFound    = "anchorNotFound"
+	ErrorUnsupportedSort   = "unsupportedSort"
+	ErrorUnsupportedFilter = "unsupportedFilter"
 )
 
 // MethodError is the arguments of an "error" method response.
@@ -280,4 +285,36 @@ type StateChange struct {
 // EventSourcePing is the data for "ping" events on an event source. ../rfc/8620:4017
 type EventSourcePing struct {
 	Interval int64 `json:"interval"` // In seconds.
+}
+
+// Comparator is a sort criterium for a /query request. ../rfc/8620:2405
+type Comparator struct {
+	Property    string `json:"property"`
+	IsAscending *bool  `json:"isAscending,omitempty"` // Default true.
+	Collation   string `json:"collation,omitempty"`
+	Keyword     string `json:"keyword,omitempty"` // For sorting on keywords in Email/query.
+}
+
+// QueryRequest is the request for a /query method. The filter is type-specific.
+// ../rfc/8620:2339
+type QueryRequest struct {
+	AccountID      string          `json:"accountId"`
+	Filter         json.RawMessage `json:"filter"`
+	Sort           []Comparator    `json:"sort"`
+	Position       int64           `json:"position"`
+	Anchor         *string         `json:"anchor"`
+	AnchorOffset   int64           `json:"anchorOffset"`
+	Limit          *int64          `json:"limit"`
+	CalculateTotal bool            `json:"calculateTotal"`
+}
+
+// QueryResponse is the response for a /query method. ../rfc/8620:2541
+type QueryResponse struct {
+	AccountID           string   `json:"accountId"`
+	QueryState          string   `json:"queryState"`
+	CanCalculateChanges bool     `json:"canCalculateChanges"`
+	Position            int64    `json:"position"`
+	IDs                 []string `json:"ids"`
+	Total               *int64   `json:"total,omitempty"`
+	Limit               *int64   `json:"limit,omitempty"`
 }

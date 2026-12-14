@@ -135,7 +135,7 @@ func TestSession(t *testing.T) {
 		"maxCallsInRequest":     float64(maxCallsInRequest),
 		"maxObjectsInGet":       float64(maxObjectsInGet),
 		"maxObjectsInSet":       float64(maxObjectsInSet),
-		"collationAlgorithms":   []any{},
+		"collationAlgorithms":   []any{"i;unicode-casemap", "i;ascii-casemap", "i;octet"},
 	}
 	accID := "a6d6a6c" // hex of "mjl"
 	expSession := jmap.Session{
@@ -150,7 +150,7 @@ func TestSession(t *testing.T) {
 						"maxMailboxDepth":            nil,
 						"maxSizeMailboxName":         float64(maxSizeMailboxName),
 						"maxSizeAttachmentsPerEmail": float64(100 * 1024),
-						"emailQuerySortOptions":      []any{},
+						"emailQuerySortOptions":      []any{"receivedAt", "size", "from", "to", "subject", "sentAt", "hasKeyword", "allInThreadHaveKeyword", "someInThreadHaveKeyword"},
 						"mayCreateTopLevelMailbox":   true,
 					},
 				},

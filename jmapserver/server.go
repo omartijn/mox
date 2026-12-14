@@ -246,8 +246,7 @@ func (s server) session(r *http.Request, acc *store.Account, loginAddress string
 				MaxCallsInRequest:     maxCallsInRequest,
 				MaxObjectsInGet:       maxObjectsInGet,
 				MaxObjectsInSet:       maxObjectsInSet,
-				// todo: add collations when implementing /query methods.
-				CollationAlgorithms: []string{},
+				CollationAlgorithms:   collationAlgorithms,
 			},
 			// Empty object in session. ../rfc/8621:264
 			jmap.CapabilityMail: struct{}{},
@@ -263,9 +262,8 @@ func (s server) session(r *http.Request, acc *store.Account, loginAddress string
 						MaxMailboxesPerEmail:       &one,
 						MaxSizeMailboxName:         maxSizeMailboxName,
 						MaxSizeAttachmentsPerEmail: s.maxMsgSize,
-						// todo: add sort options when implementing Email/query.
-						EmailQuerySortOptions:    []string{},
-						MayCreateTopLevelMailbox: true,
+						EmailQuerySortOptions:      emailQuerySortOptions,
+						MayCreateTopLevelMailbox:   true,
 					},
 				},
 			},

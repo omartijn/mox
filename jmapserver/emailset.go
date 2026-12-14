@@ -261,8 +261,6 @@ func (ar *apiRequest) xapplyFlags(tx *bstore.Tx, u emailUpdate, modseq store.Mod
 }
 
 // methodEmailSet implements Email/set. ../rfc/8621:2816
-//
-// todo: create, for drafts.
 func methodEmailSet(ar *apiRequest, args json.RawMessage) any {
 	var req jmap.SetRequest
 	xparseArgs(args, &req)
@@ -276,8 +274,23 @@ func methodEmailSet(ar *apiRequest, args json.RawMessage) any {
 	updated := map[string]any{}
 	var destroyed []string
 
-	for cid := range req.Create {
-		notCreated[cid] = jmap.SetError{Type: jmap.SetErrorForbidden, Description: "creating emails not yet implemented"}
+	created := map[string]any{}
+
+	// Compose messages to create before getting the lock and starting the
+	// transaction.
+	creates := map[string]*emailCreate{}
+	defer func() {
+		for _, ec := range creates {
+			store.CloseRemoveTempFile(ar.log, ec.file, "composed message")
+		}
+	}()
+	for _, cid := range slices.Sorted(maps.Keys(req.Create)) {
+		ec, serr := ar.xcomposeEmail(req.Create[cid])
+		if serr != nil {
+			notCreated[cid] = *serr
+		} else {
+			creates[cid] = ec
+		}
 	}
 
 	// Lookup a visible message.
@@ -329,6 +342,27 @@ func methodEmailSet(ar *apiRequest, args json.RawMessage) any {
 					}
 				}
 				return modseq
+			}
+
+			// Creates first, updates and destroys can reference them. ../rfc/8620:1986
+			for _, cid := range slices.Sorted(maps.Keys(creates)) {
+				ec := creates[cid]
+				m, l, serr := ar.xaddEmail(tx, ec, xmodseq())
+				if serr != nil {
+					notCreated[cid] = *serr
+					continue
+				}
+				cleanupIDs = append(cleanupIDs, m.ID)
+				changes = append(changes, l...)
+				id := formatID(prefixEmail, m.ID)
+				ar.createdIDs[cid] = id
+				// ../rfc/8621:2928
+				created[cid] = map[string]any{
+					"id":       id,
+					"blobId":   formatID(prefixBlob, m.ID),
+					"threadId": formatID(prefixThread, m.ThreadID),
+					"size":     m.Size,
+				}
 			}
 
 			// Validate destroys first, so we can skip updates to destroyed messages.
@@ -412,6 +446,9 @@ func methodEmailSet(ar *apiRequest, args json.RawMessage) any {
 		store.BroadcastChanges(ar.acc, changes)
 	})
 
+	if len(created) > 0 {
+		resp.Created = created
+	}
 	if len(notCreated) > 0 {
 		resp.NotCreated = notCreated
 	}
@@ -426,4 +463,67 @@ func methodEmailSet(ar *apiRequest, args json.RawMessage) any {
 		resp.NotDestroyed = notDestroyed
 	}
 	return resp
+}
+
+// xaddEmail adds a composed message to its mailbox.
+func (ar *apiRequest) xaddEmail(tx *bstore.Tx, ec *emailCreate, modseq store.ModSeq) (store.Message, []store.Change, *jmap.SetError) {
+	setErr := func(typ string, props []string, format string, args ...any) (store.Message, []store.Change, *jmap.SetError) {
+		return store.Message{}, nil, &jmap.SetError{Type: typ, Properties: props, Description: fmt.Sprintf(format, args...)}
+	}
+
+	// In mox, a message is in exactly one mailbox.
+	var mbIDs []string
+	for id, b := range ec.mailboxIDs {
+		if !b {
+			return setErr(jmap.SetErrorInvalidProperties, []string{"mailboxIds"}, "values in mailboxIds must be true")
+		}
+		mbIDs = append(mbIDs, id)
+	}
+	if len(mbIDs) > 1 {
+		return setErr(jmap.SetErrorTooManyMailboxes, []string{"mailboxIds"}, "message can only be in a single mailbox")
+	} else if len(mbIDs) == 0 {
+		return setErr(jmap.SetErrorInvalidProperties, []string{"mailboxIds"}, "message must be in a mailbox")
+	}
+	var mb store.Mailbox
+	rid, ok := ar.resolveID(mbIDs[0])
+	if ok {
+		mb.ID, ok = parseID(prefixMailbox, rid)
+	}
+	if ok {
+		err := tx.Get(&mb)
+		if errors.Is(err, bstore.ErrAbsent) || err == nil && mb.Expunged {
+			ok = false
+		} else if err != nil {
+			panic(fmt.Errorf("get mailbox: %v", err))
+		}
+	}
+	if !ok {
+		return setErr(jmap.SetErrorInvalidProperties, []string{"mailboxIds"}, "unknown mailbox %q", mbIDs[0])
+	}
+
+	origmb := mb
+	m := store.Message{
+		MailboxID:     mb.ID,
+		MailboxOrigID: mb.ID,
+		CreateSeq:     modseq,
+		ModSeq:        modseq,
+		Received:      ec.received,
+		Flags:         ec.flags,
+		Keywords:      ec.keywords,
+		Size:          ec.size,
+	}
+	err := ar.acc.MessageAdd(ar.log, tx, &mb, &m, ec.file, store.AddOpts{})
+	if errors.Is(err, store.ErrOverQuota) {
+		return setErr(jmap.SetErrorOverQuota, nil, "%v", err)
+	} else if err != nil {
+		panic(fmt.Errorf("adding message: %v", err))
+	}
+	if err := tx.Update(&mb); err != nil {
+		panic(fmt.Errorf("updating mailbox: %v", err))
+	}
+	changes := []store.Change{m.ChangeAddUID(mb), mb.ChangeCounts()}
+	if mb.KeywordsChanged(origmb) {
+		changes = append(changes, mb.ChangeKeywords())
+	}
+	return m, changes, nil
 }

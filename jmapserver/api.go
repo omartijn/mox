@@ -93,6 +93,9 @@ type apiRequest struct {
 	// Address used to authenticate. Push subscriptions are tied to it.
 	loginAddress string
 
+	// Maximum size of messages and uploads.
+	maxMsgSize int64
+
 	// Capabilities from "using" in the request.
 	using map[string]bool
 
@@ -188,6 +191,7 @@ func (s server) serveAPI(log mlog.Log, w http.ResponseWriter, r *http.Request, a
 		acc:          acc,
 		accountID:    accountID(acc.Name),
 		loginAddress: loginAddress,
+		maxMsgSize:   s.maxMsgSize,
 		using:        map[string]bool{},
 		createdIDs:   map[string]string{},
 	}

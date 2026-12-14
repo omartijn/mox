@@ -145,10 +145,6 @@ func TestEmailSet(t *testing.T) {
 	tcompare(t, mbcounts("Archive").Total, int64(0))
 	tchanges(t, s, "Email/changes", stateBeforeDestroy, 0, testChanges{destroyed: []string{e1}, newState: r.NewState})
 
-	// Create not yet implemented.
-	r = set(`"create": {"c1": {}}`)
-	tcompare(t, r.NotCreated["c1"].Type, jmap.SetErrorForbidden)
-
 	// Too many objects.
 	ids := `"e1"`
 	for range maxObjectsInSet {

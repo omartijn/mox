@@ -267,9 +267,7 @@ func methodEmailSet(ar *apiRequest, args json.RawMessage) any {
 	var req jmap.SetRequest
 	xparseArgs(args, &req)
 	ar.xcheckAccount(req.AccountID)
-	if n := len(req.Create) + len(req.Update) + len(req.Destroy); n > maxObjectsInSet {
-		xmethodErrorf(jmap.ErrorRequestTooLarge, "too many objects, %d, max %d", n, maxObjectsInSet)
-	}
+	xcheckSetSize(req.Create, req.Update, req.Destroy)
 
 	resp := jmap.SetResponse{AccountID: ar.accountID}
 	notCreated := map[string]jmap.SetError{}

@@ -80,3 +80,30 @@ type EmailHeader struct {
 	Name  string `json:"name"` // With capitalization as in message.
 	Value string `json:"value"`
 }
+
+// Capability for identities and email submission. ../rfc/8621:350
+const CapabilitySubmission = "urn:ietf:params:jmap:submission"
+
+// SubmissionCapabilities is the value for CapabilitySubmission in
+// Account.AccountCapabilities. In Session.Capabilities, the value is an empty
+// object. ../rfc/8621:356
+type SubmissionCapabilities struct {
+	MaxDelayedSend       int64               `json:"maxDelayedSend"`       // In seconds, 0 if delayed send is not supported.
+	SubmissionExtensions map[string][]string `json:"submissionExtensions"` // EHLO keywords with their arguments.
+}
+
+// Identity is an address, or a domain (with "*" as localpart), the user can send
+// email from. ../rfc/8621:3985
+type Identity struct {
+	ID            string         `json:"id"`
+	Name          string         `json:"name"` // For the From header.
+	Email         string         `json:"email"`
+	ReplyTo       []EmailAddress `json:"replyTo"`
+	Bcc           []EmailAddress `json:"bcc"`
+	TextSignature string         `json:"textSignature"`
+	HTMLSignature string         `json:"htmlSignature"`
+	MayDelete     bool           `json:"mayDelete"`
+}
+
+// SetError type for Identity/set create. ../rfc/8621:4072
+const SetErrorForbiddenFrom = "forbiddenFrom"

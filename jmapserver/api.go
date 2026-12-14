@@ -66,14 +66,18 @@ func init() {
 		"Email/queryChanges":   {jmap.CapabilityMail, methodEmailQueryChanges},
 		"Thread/get":           {jmap.CapabilityMail, methodThreadGet},
 		"Thread/changes":       {jmap.CapabilityMail, methodThreadChanges},
+		"Identity/get":         {jmap.CapabilitySubmission, methodIdentityGet},
+		"Identity/changes":     {jmap.CapabilitySubmission, methodIdentityChanges},
+		"Identity/set":         {jmap.CapabilitySubmission, methodIdentitySet},
 	}
 }
 
 // capabilities are the capabilities the server supports, for checking the
 // "using" field of requests. Must match the session resource.
 var capabilities = map[string]bool{
-	jmap.CapabilityCore: true,
-	jmap.CapabilityMail: true,
+	jmap.CapabilityCore:       true,
+	jmap.CapabilityMail:       true,
+	jmap.CapabilitySubmission: true,
 }
 
 // apiLimiter limits the number of API requests in progress per account.

@@ -19,7 +19,7 @@ import (
 	"github.com/mjl-/mox/store"
 )
 
-const usingMail = `"using": ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"]`
+const usingMail = `"using": ["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail", "urn:ietf:params:jmap:submission"]`
 
 // tcall makes an API request with method calls (a JSON array) and capabilities
 // core and mail, returning the method responses.

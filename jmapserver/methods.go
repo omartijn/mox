@@ -270,3 +270,11 @@ func nonNil[T any](l []T) []T {
 	}
 	return l
 }
+
+// xcheckSetSize checks the number of objects in a /set request is within the
+// limit.
+func xcheckSetSize[C any, U any](create map[string]C, update map[string]U, destroy []string) {
+	if n := len(create) + len(update) + len(destroy); n > maxObjectsInSet {
+		xmethodErrorf(jmap.ErrorRequestTooLarge, "too many objects, %d, max %d", n, maxObjectsInSet)
+	}
+}

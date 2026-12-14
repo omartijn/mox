@@ -208,9 +208,7 @@ func methodPushSubscriptionSet(ar *apiRequest, args json.RawMessage) any {
 		Destroy []string                              `json:"destroy"`
 	}
 	xparseArgs(args, &req)
-	if n := len(req.Create) + len(req.Update) + len(req.Destroy); n > maxObjectsInSet {
-		xmethodErrorf(jmap.ErrorRequestTooLarge, "too many objects, %d, max %d", n, maxObjectsInSet)
-	}
+	xcheckSetSize(req.Create, req.Update, req.Destroy)
 
 	created := map[string]any{}
 	updated := map[string]any{}

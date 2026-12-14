@@ -139,7 +139,7 @@ func TestSession(t *testing.T) {
 	}
 	accID := "a6d6a6c" // hex of "mjl"
 	expSession := jmap.Session{
-		Capabilities: map[string]any{jmap.CapabilityCore: coreCaps, jmap.CapabilityMail: map[string]any{}},
+		Capabilities: map[string]any{jmap.CapabilityCore: coreCaps, jmap.CapabilityMail: map[string]any{}, jmap.CapabilitySubmission: map[string]any{}},
 		Accounts: map[string]jmap.Account{
 			accID: {
 				Name:       "mjl@mox.example",
@@ -153,10 +153,14 @@ func TestSession(t *testing.T) {
 						"emailQuerySortOptions":      []any{"receivedAt", "size", "from", "to", "subject", "sentAt", "hasKeyword", "allInThreadHaveKeyword", "someInThreadHaveKeyword"},
 						"mayCreateTopLevelMailbox":   true,
 					},
+					jmap.CapabilitySubmission: map[string]any{
+						"maxDelayedSend":       float64(0),
+						"submissionExtensions": map[string]any{},
+					},
 				},
 			},
 		},
-		PrimaryAccounts: map[string]string{jmap.CapabilityMail: accID},
+		PrimaryAccounts: map[string]string{jmap.CapabilityMail: accID, jmap.CapabilitySubmission: accID},
 		Username:        "mjl@mox.example",
 		APIURL:          "http://mox.example/jmap/api/",
 		DownloadURL:     "http://mox.example/jmap/download/{accountId}/{blobId}/{name}?accept={type}",

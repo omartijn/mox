@@ -250,6 +250,8 @@ func (s server) session(r *http.Request, acc *store.Account, loginAddress string
 			},
 			// Empty object in session. ../rfc/8621:264
 			jmap.CapabilityMail: struct{}{},
+			// Empty object in session. ../rfc/8621:354
+			jmap.CapabilitySubmission: struct{}{},
 		},
 		Accounts: map[string]jmap.Account{
 			id: {
@@ -265,12 +267,16 @@ func (s server) session(r *http.Request, acc *store.Account, loginAddress string
 						EmailQuerySortOptions:      emailQuerySortOptions,
 						MayCreateTopLevelMailbox:   true,
 					},
+					jmap.CapabilitySubmission: jmap.SubmissionCapabilities{
+						SubmissionExtensions: map[string][]string{},
+					},
 				},
 			},
 		},
 		// No entry for the core capability. ../rfc/8620:654
 		PrimaryAccounts: map[string]string{
-			jmap.CapabilityMail: id,
+			jmap.CapabilityMail:       id,
+			jmap.CapabilitySubmission: id,
 		},
 		Username: loginAddress,
 		APIURL:   base + "api/",

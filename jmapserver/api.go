@@ -54,16 +54,18 @@ var methods map[string]method
 
 func init() {
 	methods = map[string]method{
-		"Core/echo":          {jmap.CapabilityCore, methodCoreEcho},
-		"Mailbox/get":        {jmap.CapabilityMail, methodMailboxGet},
-		"Mailbox/changes":    {jmap.CapabilityMail, methodMailboxChanges},
-		"Email/get":          {jmap.CapabilityMail, methodEmailGet},
-		"Email/changes":      {jmap.CapabilityMail, methodEmailChanges},
-		"Email/set":          {jmap.CapabilityMail, methodEmailSet},
-		"Email/query":        {jmap.CapabilityMail, methodEmailQuery},
-		"Email/queryChanges": {jmap.CapabilityMail, methodEmailQueryChanges},
-		"Thread/get":         {jmap.CapabilityMail, methodThreadGet},
-		"Thread/changes":     {jmap.CapabilityMail, methodThreadChanges},
+		"Core/echo":            {jmap.CapabilityCore, methodCoreEcho},
+		"PushSubscription/get": {jmap.CapabilityCore, methodPushSubscriptionGet},
+		"PushSubscription/set": {jmap.CapabilityCore, methodPushSubscriptionSet},
+		"Mailbox/get":          {jmap.CapabilityMail, methodMailboxGet},
+		"Mailbox/changes":      {jmap.CapabilityMail, methodMailboxChanges},
+		"Email/get":            {jmap.CapabilityMail, methodEmailGet},
+		"Email/changes":        {jmap.CapabilityMail, methodEmailChanges},
+		"Email/set":            {jmap.CapabilityMail, methodEmailSet},
+		"Email/query":          {jmap.CapabilityMail, methodEmailQuery},
+		"Email/queryChanges":   {jmap.CapabilityMail, methodEmailQueryChanges},
+		"Thread/get":           {jmap.CapabilityMail, methodThreadGet},
+		"Thread/changes":       {jmap.CapabilityMail, methodThreadChanges},
 	}
 }
 
@@ -83,6 +85,9 @@ type apiRequest struct {
 	log       mlog.Log
 	acc       *store.Account
 	accountID string // JMAP account id of acc.
+
+	// Address used to authenticate. Push subscriptions are tied to it.
+	loginAddress string
 
 	// Capabilities from "using" in the request.
 	using map[string]bool
@@ -174,12 +179,13 @@ func (s server) serveAPI(log mlog.Log, w http.ResponseWriter, r *http.Request, a
 	}
 
 	ar := &apiRequest{
-		ctx:        r.Context(),
-		log:        log,
-		acc:        acc,
-		accountID:  accountID(acc.Name),
-		using:      map[string]bool{},
-		createdIDs: map[string]string{},
+		ctx:          r.Context(),
+		log:          log,
+		acc:          acc,
+		accountID:    accountID(acc.Name),
+		loginAddress: loginAddress,
+		using:        map[string]bool{},
+		createdIDs:   map[string]string{},
 	}
 	for _, c := range req.Using {
 		ar.using[c] = true

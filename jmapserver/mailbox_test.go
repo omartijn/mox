@@ -28,12 +28,15 @@ func tcall(t *testing.T, s server, methodCalls string) []jmap.Invocation {
 	return tcallUsing(t, s, usingMail, methodCalls)
 }
 
+// Address used to log in for API calls in tests.
+var testLoginAddress = "mjl@mox.example"
+
 func tcallUsing(t *testing.T, s server, using, methodCalls string) []jmap.Invocation {
 	t.Helper()
 	body := `{` + using + `, "methodCalls": ` + methodCalls + `}`
 	r := httptest.NewRequest("POST", "/api/", strings.NewReader(body))
 	r.Host = "mox.example"
-	r.SetBasicAuth("mjl@mox.example", password)
+	r.SetBasicAuth(testLoginAddress, password)
 	r.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	s.ServeHTTP(w, r)

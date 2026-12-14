@@ -842,6 +842,32 @@ type LoginSession struct {
 	csrfToken    CSRFToken
 }
 
+// PushSubscription is a JMAP push subscription, for sending push notifications
+// of changes to a URL of a push service, see RFC 8620 section 7.2.
+type PushSubscription struct {
+	ID      int64
+	Created time.Time `bstore:"nonzero,default now"`
+
+	// Subscriptions are tied to the credentials used to create them. Only the
+	// login address that created a subscription can see and change it. The
+	// fingerprint of the password is compared when sending notifications, the
+	// subscription is removed when the password has changed.
+	LoginAddress        string `bstore:"nonzero"`
+	PasswordFingerprint []byte `bstore:"nonzero"`
+
+	DeviceClientID string    `bstore:"nonzero"` // Chosen by client.
+	URL            string    `bstore:"nonzero"` // HTTPS URL of push service.
+	KeyP256DH      []byte    // Optional, public key of client for encrypting notifications.
+	KeyAuth        []byte    // Optional, authentication secret for encrypting notifications.
+	Expires        time.Time `bstore:"nonzero"`
+	Types          []string  // Types to send notifications for, nil means all.
+
+	// Sent to the URL after creating the subscription. No other notifications are
+	// sent until the client has set the verification code on the subscription.
+	VerificationCode string `bstore:"nonzero"`
+	Verified         bool
+}
+
 // Quoting is a setting for how to quote in replies/forwards.
 type Quoting string
 
@@ -955,6 +981,7 @@ var DBTypes = []any{
 	RulesetNoMailbox{},
 	Annotation{},
 	MessageErase{},
+	PushSubscription{},
 }
 
 // Account holds the information about a user, includings mailboxes, messages, imap subscriptions.

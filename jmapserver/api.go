@@ -2,6 +2,7 @@ package jmapserver
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -54,7 +55,9 @@ var methods map[string]method
 
 func init() {
 	methods = map[string]method{
-		"Core/echo": {jmap.CapabilityCore, methodCoreEcho},
+		"Core/echo":       {jmap.CapabilityCore, methodCoreEcho},
+		"Mailbox/get":     {jmap.CapabilityMail, methodMailboxGet},
+		"Mailbox/changes": {jmap.CapabilityMail, methodMailboxChanges},
 	}
 }
 
@@ -62,6 +65,7 @@ func init() {
 // "using" field of requests. Must match the session resource.
 var capabilities = map[string]bool{
 	jmap.CapabilityCore: true,
+	jmap.CapabilityMail: true,
 }
 
 // apiConcurrency tracks the number of API requests in progress per account, for
@@ -94,6 +98,7 @@ func apiRelease(accName string) {
 
 // apiRequest holds the state while processing the method calls of an API request.
 type apiRequest struct {
+	ctx       context.Context
 	log       mlog.Log
 	acc       *store.Account
 	accountID string // JMAP account id of acc.
@@ -188,6 +193,7 @@ func (s server) serveAPI(log mlog.Log, w http.ResponseWriter, r *http.Request, a
 	}
 
 	ar := &apiRequest{
+		ctx:        r.Context(),
 		log:        log,
 		acc:        acc,
 		accountID:  accountID(acc.Name),

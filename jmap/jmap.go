@@ -200,6 +200,12 @@ const (
 	ErrorAccountNotFound             = "accountNotFound"
 	ErrorAccountNotSupportedByMethod = "accountNotSupportedByMethod"
 	ErrorAccountReadOnly             = "accountReadOnly"
+
+	// For /get. ../rfc/8620:1663
+	ErrorRequestTooLarge = "requestTooLarge"
+
+	// For /changes. ../rfc/8620:1826
+	ErrorCannotCalculateChanges = "cannotCalculateChanges"
 )
 
 // MethodError is the arguments of an "error" method response.
@@ -223,4 +229,40 @@ type ResultReference struct {
 	ResultOf string `json:"resultOf"` // Call id of earlier method call.
 	Name     string `json:"name"`     // Name of the response of that method call.
 	Path     string `json:"path"`     // JSON Pointer, RFC 6901, with "*" for mapping over arrays.
+}
+
+// GetRequest is the request for a standard /get method, e.g. Mailbox/get.
+// ../rfc/8620:1587
+type GetRequest struct {
+	AccountID  string   `json:"accountId"`
+	IDs        []string `json:"ids"`        // If nil, all records are requested.
+	Properties []string `json:"properties"` // If nil, all properties are requested. Property "id" is always returned.
+}
+
+// GetResponse is the response for a standard /get method. T is the type of the
+// record, or a map with only the requested properties.
+type GetResponse[T any] struct {
+	AccountID string   `json:"accountId"`
+	State     string   `json:"state"` // For all data of the type in the account.
+	List      []T      `json:"list"`
+	NotFound  []string `json:"notFound"`
+}
+
+// ChangesRequest is the request for a standard /changes method, e.g.
+// Mailbox/changes. ../rfc/8620:1667
+type ChangesRequest struct {
+	AccountID  string `json:"accountId"`
+	SinceState string `json:"sinceState"`
+	MaxChanges *int64 `json:"maxChanges"` // If set, must be > 0.
+}
+
+// ChangesResponse is the response for a standard /changes method.
+type ChangesResponse struct {
+	AccountID      string   `json:"accountId"`
+	OldState       string   `json:"oldState"`
+	NewState       string   `json:"newState"`
+	HasMoreChanges bool     `json:"hasMoreChanges"` // If true, call again with NewState as SinceState.
+	Created        []string `json:"created"`
+	Updated        []string `json:"updated"`
+	Destroyed      []string `json:"destroyed"`
 }

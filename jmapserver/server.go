@@ -226,6 +226,7 @@ func (s server) baseURL(r *http.Request) string {
 func (s server) session(r *http.Request, acc *store.Account, loginAddress string) (jmap.Session, error) {
 	base := s.baseURL(r)
 	id := accountID(acc.Name)
+	one := int64(1)
 	session := jmap.Session{
 		Capabilities: map[string]any{
 			jmap.CapabilityCore: jmap.CoreCapabilities{
@@ -239,19 +240,33 @@ func (s server) session(r *http.Request, acc *store.Account, loginAddress string
 				// todo: add collations when implementing /query methods.
 				CollationAlgorithms: []string{},
 			},
+			// Empty object in session. ../rfc/8621:264
+			jmap.CapabilityMail: struct{}{},
 		},
 		Accounts: map[string]jmap.Account{
 			id: {
-				Name:                loginAddress,
-				IsPersonal:          true,
-				IsReadOnly:          false,
-				AccountCapabilities: map[string]any{},
+				Name:       loginAddress,
+				IsPersonal: true,
+				IsReadOnly: false,
+				AccountCapabilities: map[string]any{
+					jmap.CapabilityMail: jmap.MailCapabilities{
+						// With mox, a message is in a single mailbox.
+						MaxMailboxesPerEmail:       &one,
+						MaxSizeMailboxName:         maxSizeMailboxName,
+						MaxSizeAttachmentsPerEmail: s.maxMsgSize,
+						// todo: add sort options when implementing Email/query.
+						EmailQuerySortOptions:    []string{},
+						MayCreateTopLevelMailbox: true,
+					},
+				},
 			},
 		},
 		// No entry for the core capability. ../rfc/8620:654
-		PrimaryAccounts: map[string]string{},
-		Username:        loginAddress,
-		APIURL:          base + "api/",
+		PrimaryAccounts: map[string]string{
+			jmap.CapabilityMail: id,
+		},
+		Username: loginAddress,
+		APIURL:   base + "api/",
 		// "type" is in the query string, it can contain a slash. ../rfc/8620:685
 		DownloadURL:    base + "download/{accountId}/{blobId}/{name}?accept={type}",
 		UploadURL:      base + "upload/{accountId}/",

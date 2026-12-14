@@ -139,15 +139,24 @@ func TestSession(t *testing.T) {
 	}
 	accID := "a6d6a6c" // hex of "mjl"
 	expSession := jmap.Session{
-		Capabilities: map[string]any{jmap.CapabilityCore: coreCaps},
+		Capabilities: map[string]any{jmap.CapabilityCore: coreCaps, jmap.CapabilityMail: map[string]any{}},
 		Accounts: map[string]jmap.Account{
 			accID: {
-				Name:                "mjl@mox.example",
-				IsPersonal:          true,
-				AccountCapabilities: map[string]any{},
+				Name:       "mjl@mox.example",
+				IsPersonal: true,
+				AccountCapabilities: map[string]any{
+					jmap.CapabilityMail: map[string]any{
+						"maxMailboxesPerEmail":       float64(1),
+						"maxMailboxDepth":            nil,
+						"maxSizeMailboxName":         float64(maxSizeMailboxName),
+						"maxSizeAttachmentsPerEmail": float64(100 * 1024),
+						"emailQuerySortOptions":      []any{},
+						"mayCreateTopLevelMailbox":   true,
+					},
+				},
 			},
 		},
-		PrimaryAccounts: map[string]string{},
+		PrimaryAccounts: map[string]string{jmap.CapabilityMail: accID},
 		Username:        "mjl@mox.example",
 		APIURL:          "http://mox.example/jmap/api/",
 		DownloadURL:     "http://mox.example/jmap/download/{accountId}/{blobId}/{name}?accept={type}",

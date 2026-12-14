@@ -308,6 +308,13 @@ Also see http://sieve.info/documents
 9007	?	-	Handling Message Disposition Notification with the JSON Meta Application Protocol (JMAP)
 9219	No	-	S/MIME Signature Verification Extension to the JSON Meta Application Protocol (JMAP)
 9425	No	-	JSON Meta Application Protocol (JMAP) for Quotas
+6901	-Yes	-	JavaScript Object Notation (JSON) Pointer
+7493	-?	-	The I-JSON Message Format
+7807	-Yes	Obs	(RFC 9457) Problem Details for HTTP APIs
+8030	Roadmap	-	Generic Event Delivery Using HTTP Push
+8291	Roadmap	-	Message Encryption for Web Push
+8292	Roadmap	-	Voluntary Application Server Identification (VAPID) for Web Push
+9749	Roadmap	-	Use of Voluntary Application Server Identification (VAPID) in JSON Meta Application Protocol (JMAP) Web Push
 
 See implementation guide, https://jmap.io/server.html
 

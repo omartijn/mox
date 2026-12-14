@@ -7,7 +7,7 @@
 //     URLs. Also reachable through /.well-known/jmap, which redirects here.
 //   - /api/ for method calls.
 //   - /download/{accountId}/{blobId}/{name}?accept={type} for downloading blobs.
-//   - /upload/{accountId}/ for uploading blobs.
+//   - /upload/{accountId}/ for uploading blobs, e.g. attachments.
 //   - /eventsource/?types={types}&closeafter={closeafter}&ping={ping} for push
 //     notifications of state changes.
 //
@@ -15,7 +15,6 @@
 // password.
 package jmapserver
 
-// todo: implement upload endpoint.
 // todo: cors headers, for web-based clients.
 
 import (
@@ -103,7 +102,11 @@ func (s server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			handle = s.serveDownload
 			break
 		}
-		// todo: upload.
+		if strings.HasPrefix(r.URL.Path, "/upload/") {
+			endpoint = "upload"
+			handle = s.serveUpload
+			break
+		}
 		http.NotFound(w, r)
 		return
 	}

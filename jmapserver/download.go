@@ -1,13 +1,16 @@
 package jmapserver
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"mime"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -103,12 +106,6 @@ func (s server) serveDownload(log mlog.Log, w http.ResponseWriter, r *http.Reque
 		problem(http.StatusNotFound, "unknown account")
 		return
 	}
-	b, ok := parseBlobID(blobID)
-	if !ok {
-		problem(http.StatusNotFound, "blob not found")
-		return
-	}
-
 	// The type is only used for the response Content-Type. Default to something safe.
 	ctype := "application/octet-stream"
 	if accept := r.URL.Query().Get("accept"); accept != "" {
@@ -118,46 +115,12 @@ func (s server) serveDownload(log mlog.Log, w http.ResponseWriter, r *http.Reque
 		}
 	}
 
-	var m store.Message
-	err := acc.DB.Read(r.Context(), func(tx *bstore.Tx) error {
-		m = store.Message{ID: b.MsgID}
-		return tx.Get(&m)
-	})
-	if err == nil && !messageVisible(m) {
-		err = bstore.ErrAbsent
-	}
-	if errors.Is(err, bstore.ErrAbsent) {
+	content, ok := openBlob(r.Context(), log, acc, blobID)
+	if !ok {
 		problem(http.StatusNotFound, "blob not found")
 		return
-	} else if err != nil {
-		panic(fmt.Errorf("get message: %v", err))
 	}
-
-	mr := acc.MessageReader(m)
-	defer func() {
-		err := mr.Close()
-		log.Check(err, "closing message reader")
-	}()
-
-	var content io.Reader
-	size := int64(-1)
-	if b.PartID == "" {
-		content = io.NewSectionReader(mr, 0, m.Size)
-		size = m.Size
-	} else {
-		root, err := m.LoadPart(mr)
-		if err != nil {
-			panic(fmt.Errorf("load message part: %v", err))
-		}
-		p, ok := findPart(&root, b.PartID)
-		if !ok {
-			problem(http.StatusNotFound, "blob not found")
-			return
-		}
-		// We don't set the size, the decoded size is not guaranteed to match exactly for
-		// malformed messages.
-		content = p.Reader()
-	}
+	defer content.close()
 
 	h := w.Header()
 	h.Set("Content-Type", ctype)
@@ -171,17 +134,17 @@ func (s server) serveDownload(log mlog.Log, w http.ResponseWriter, r *http.Reque
 	// resources.
 	h.Set("Content-Security-Policy", "sandbox; default-src 'none'")
 	h.Set("X-Content-Type-Options", "nosniff")
-	if size >= 0 {
-		h.Set("Content-Length", fmt.Sprintf("%d", size))
+	if content.size >= 0 {
+		h.Set("Content-Length", fmt.Sprintf("%d", content.size))
 	}
-	h.Set("Last-Modified", m.Received.UTC().Format(http.TimeFormat))
+	h.Set("Last-Modified", content.modified.UTC().Format(http.TimeFormat))
 	w.WriteHeader(http.StatusOK)
 	if r.Method == "HEAD" {
 		metricResults.WithLabelValues("download", "ok").Inc()
 		return
 	}
 	start := time.Now()
-	n, err := io.Copy(w, content)
+	n, err := io.Copy(w, content.reader)
 	if err != nil {
 		// Client may have gone away, or message file could not be read. Headers are
 		// already sent, we can only stop.
@@ -190,4 +153,77 @@ func (s server) serveDownload(log mlog.Log, w http.ResponseWriter, r *http.Reque
 		return
 	}
 	metricResults.WithLabelValues("download", "ok").Inc()
+}
+
+// blobContent is the data of an opened blob.
+type blobContent struct {
+	reader   io.Reader
+	size     int64 // -1 if not known.
+	modified time.Time
+	close    func()
+}
+
+// openBlob opens a blob: an uploaded blob, a message, or a part of a message. The
+// content of message parts is decoded. If the blob doesn't exist, false is
+// returned. The blob must be closed by the caller.
+func openBlob(ctx context.Context, log mlog.Log, acc *store.Account, blobID string) (blobContent, bool) {
+	if path, ok := parseUploadBlobID(acc, blobID); ok {
+		f, err := os.Open(path)
+		if err != nil {
+			if !errors.Is(err, fs.ErrNotExist) {
+				log.Errorx("opening upload", err)
+			}
+			return blobContent{}, false
+		}
+		closef := func() {
+			err := f.Close()
+			log.Check(err, "closing upload")
+		}
+		fi, err := f.Stat()
+		if err != nil {
+			closef()
+			panic(fmt.Errorf("stat upload: %v", err))
+		}
+		return blobContent{f, fi.Size(), fi.ModTime(), closef}, true
+	}
+
+	b, ok := parseBlobID(blobID)
+	if !ok {
+		return blobContent{}, false
+	}
+	var m store.Message
+	err := acc.DB.Read(ctx, func(tx *bstore.Tx) error {
+		m = store.Message{ID: b.MsgID}
+		return tx.Get(&m)
+	})
+	if err == nil && !messageVisible(m) {
+		err = bstore.ErrAbsent
+	}
+	if errors.Is(err, bstore.ErrAbsent) {
+		return blobContent{}, false
+	} else if err != nil {
+		panic(fmt.Errorf("get message: %v", err))
+	}
+
+	mr := acc.MessageReader(m)
+	closemr := func() {
+		err := mr.Close()
+		log.Check(err, "closing message reader")
+	}
+	if b.PartID == "" {
+		return blobContent{io.NewSectionReader(mr, 0, m.Size), m.Size, m.Received, closemr}, true
+	}
+	root, err := m.LoadPart(mr)
+	if err != nil {
+		closemr()
+		panic(fmt.Errorf("load message part: %v", err))
+	}
+	p, ok := findPart(&root, b.PartID)
+	if !ok {
+		closemr()
+		return blobContent{}, false
+	}
+	// We don't set the size, the decoded size is not guaranteed to match exactly for
+	// malformed messages.
+	return blobContent{p.Reader(), -1, m.Received, closemr}, true
 }

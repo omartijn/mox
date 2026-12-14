@@ -585,6 +585,11 @@ func xbackupctl(ctx context.Context, xctl *ctl) {
 				return nil
 			}
 			if d.IsDir() {
+				// Blobs uploaded by JMAP clients are only kept for a short while, until they are
+				// used in a message.
+				if srcapath == filepath.Join(srcadir, "jmapupload") {
+					return fs.SkipDir
+				}
 				return nil
 			}
 			p := srcapath[len(srcadir)+1:]

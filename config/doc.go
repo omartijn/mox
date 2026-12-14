@@ -466,6 +466,40 @@ See https://pkg.go.dev/github.com/mjl-/sconf for details.
 				# limiting and for the "secure" status of cookies. (optional)
 				Forwarded: false
 
+			# Like JMAPHTTPS, but with plain HTTP, without TLS. (optional)
+			JMAPHTTP:
+				Enabled: false
+
+				# Default 80 for HTTP and 443 for HTTPS. See Hostname at Listener for hostname
+				# matching behaviour. (optional)
+				Port: 0
+
+				# Path to serve requests on. Should end with a slash, related to cookie paths.
+				# (optional)
+				Path:
+
+				# If set, X-Forwarded-* headers are used for the remote IP address for rate
+				# limiting and for the "secure" status of cookies. (optional)
+				Forwarded: false
+
+			# JMAP, the HTTP/JSON-based email access protocol, with HTTPS (requires a TLS
+			# config). Default path is /jmap/. Requests for /.well-known/jmap are redirected
+			# to the path. Work in progress, not yet usable by email clients. (optional)
+			JMAPHTTPS:
+				Enabled: false
+
+				# Default 80 for HTTP and 443 for HTTPS. See Hostname at Listener for hostname
+				# matching behaviour. (optional)
+				Port: 0
+
+				# Path to serve requests on. Should end with a slash, related to cookie paths.
+				# (optional)
+				Path:
+
+				# If set, X-Forwarded-* headers are used for the remote IP address for rate
+				# limiting and for the "secure" status of cookies. (optional)
+				Forwarded: false
+
 			# Serve prometheus metrics at /metrics and a health check at /health, for
 			# monitoring. You should not enable this on a public IP. (optional)
 			MetricsHTTP:

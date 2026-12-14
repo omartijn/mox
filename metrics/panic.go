@@ -38,6 +38,7 @@ const (
 	Store            Panic = "store"
 	Webadmin         Panic = "webadmin"
 	Webapi           Panic = "webapi"
+	Jmap             Panic = "jmap"
 	Webmailsendevent Panic = "webmailsendevent"
 	Webmail          Panic = "webmail"
 	Webmailrequest   Panic = "webmailrequest"
@@ -68,6 +69,7 @@ func init() {
 		Webmailrequest,
 		Webmailquery,
 		Webmailhandle,
+		Jmap,
 	}
 	for _, name := range names {
 		metricPanic.WithLabelValues(string(name)).Add(0)

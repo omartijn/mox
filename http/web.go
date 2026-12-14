@@ -34,6 +34,7 @@ import (
 	"github.com/mjl-/mox/config"
 	"github.com/mjl-/mox/dns"
 	"github.com/mjl-/mox/imapserver"
+	"github.com/mjl-/mox/jmapserver"
 	"github.com/mjl-/mox/mlog"
 	"github.com/mjl-/mox/mox-"
 	"github.com/mjl-/mox/ratelimit"
@@ -775,6 +776,36 @@ func portServes(name string, l config.Listener) map[int]*serve {
 		handler := mox.SafeHeaders(http.StripPrefix(strings.TrimRight(path, "/"), webapisrv.NewServer(maxMsgSize, path, l.WebAPIHTTPS.Forwarded)))
 		srv.ServiceHandle("webapi", accountHostMatch, path, handler)
 		redirectToTrailingSlash(srv, accountHostMatch, "webapi", path)
+	}
+
+	// JMAP, with autodiscovery through /.well-known/jmap. ../rfc/8620:827
+	jmapHandle := func(https bool, ws config.WebService, defaultPort int, kind string) {
+		port := config.Port(ws.Port, defaultPort)
+		path := "/jmap/"
+		if ws.Path != "" {
+			path = ws.Path
+		}
+		srv := ensureServe(https, ws.Forwarded, false, port, kind+" at "+path, true)
+		handler := mox.SafeHeaders(http.StripPrefix(strings.TrimRight(path, "/"), jmapserver.NewServer(maxMsgSize, path, ws.Forwarded)))
+		srv.ServiceHandle("jmap", accountHostMatch, path, handler)
+		redirectToTrailingSlash(srv, accountHostMatch, "jmap", path)
+		if path != "/.well-known/jmap/" {
+			// Temporary redirect, so the method and credentials are kept. Clients must
+			// follow redirects. ../rfc/8620:830
+			wellknown := mox.SafeHeaders(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				http.Redirect(w, r, path, http.StatusTemporaryRedirect)
+			}))
+			srv.ServiceHandle("jmap", accountHostMatch, "/.well-known/jmap", wellknown)
+		}
+		if !https {
+			ensureACMEHTTP01(srv)
+		}
+	}
+	if l.JMAPHTTP.Enabled {
+		jmapHandle(false, l.JMAPHTTP, 80, "jmap-http")
+	}
+	if l.JMAPHTTPS.Enabled {
+		jmapHandle(true, l.JMAPHTTPS, 443, "jmap-https")
 	}
 
 	if l.WebmailHTTP.Enabled {

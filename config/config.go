@@ -190,6 +190,8 @@ type Listener struct {
 	WebmailHTTPS WebService `sconf:"optional" sconf-doc:"Webmail client, like WebmailHTTP, but for HTTPS. Requires a TLS config."`
 	WebAPIHTTP   WebService `sconf:"optional" sconf-doc:"Like WebAPIHTTPS, but with plain HTTP, without TLS."`
 	WebAPIHTTPS  WebService `sconf:"optional" sconf-doc:"WebAPI, a simple HTTP/JSON-based API for email, with HTTPS (requires a TLS config). Default path is /webapi/."`
+	JMAPHTTP     WebService `sconf:"optional" sconf-doc:"Like JMAPHTTPS, but with plain HTTP, without TLS."`
+	JMAPHTTPS    WebService `sconf:"optional" sconf-doc:"JMAP, the HTTP/JSON-based email access protocol, with HTTPS (requires a TLS config). Default path is /jmap/. Requests for /.well-known/jmap are redirected to the path. Work in progress, not yet usable by email clients."`
 	MetricsHTTP  struct {
 		Enabled bool
 		Port    int `sconf:"optional" sconf-doc:"Default 8010."`

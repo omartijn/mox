@@ -5,12 +5,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"slices"
+	"strings"
 	"time"
 
 	"xmjl.nl/bstore"
 
 	"github.com/mjl-/mox/jmap"
+	"github.com/mjl-/mox/message"
 	"github.com/mjl-/mox/store"
 )
 
@@ -89,13 +92,11 @@ func formatUTCDate(t time.Time) string {
 
 // Properties of an email that can be fetched, in addition to "header:..."
 // properties. ../rfc/8621:1239
-//
-// todo: body properties.
-var emailProperties = []string{"id", "blobId", "threadId", "mailboxIds", "keywords", "size", "receivedAt", "headers", "messageId", "inReplyTo", "references", "sender", "from", "to", "cc", "bcc", "replyTo", "subject", "sentAt"}
+var emailProperties = []string{"id", "blobId", "threadId", "mailboxIds", "keywords", "size", "receivedAt", "headers", "messageId", "inReplyTo", "references", "sender", "from", "to", "cc", "bcc", "replyTo", "subject", "sentAt", "bodyStructure", "bodyValues", "textBody", "htmlBody", "attachments", "hasAttachment", "preview"}
 
 // Properties returned when the request does not specify properties. Not all
 // properties, the body structure is not included. ../rfc/8621:2360
-var emailDefaultProperties = []string{"id", "blobId", "threadId", "mailboxIds", "keywords", "size", "receivedAt", "messageId", "inReplyTo", "references", "sender", "from", "to", "cc", "bcc", "replyTo", "subject", "sentAt"}
+var emailDefaultProperties = []string{"id", "blobId", "threadId", "mailboxIds", "keywords", "size", "receivedAt", "messageId", "inReplyTo", "references", "sender", "from", "to", "cc", "bcc", "replyTo", "subject", "sentAt", "hasAttachment", "preview", "bodyValues", "textBody", "htmlBody", "attachments"}
 
 // Convenience properties for header fields in a parsed form. ../rfc/8621:1858
 var emailHeaderProperties = map[string]headerProperty{
@@ -140,33 +141,116 @@ type emailGetRequest struct {
 	MaxBodyValueBytes   int64    `json:"maxBodyValueBytes"`
 }
 
-// xmessageHeaderFields returns the header fields of a message.
-func (ar *apiRequest) xmessageHeaderFields(m store.Message) []headerField {
-	mr := ar.acc.MessageReader(m)
-	defer func() {
-		err := mr.Close()
-		ar.log.Check(err, "closing message reader")
-	}()
-	p, err := m.LoadPart(mr)
-	if err != nil {
-		panic(fmt.Errorf("load message part: %v", err))
+// emailData gives access to the parsed structure and contents of a message,
+// opening the message file only when needed.
+type emailData struct {
+	ar     *apiRequest
+	m      store.Message
+	mr     *store.MsgReader
+	part   *message.Part
+	fields []headerField
+	root   *bodyPart
+
+	textBody, htmlBody, attachments []*bodyPart
+}
+
+func (ed *emailData) close() {
+	if ed.mr != nil {
+		err := ed.mr.Close()
+		ed.ar.log.Check(err, "closing message reader")
+		ed.mr = nil
 	}
-	header, err := io.ReadAll(p.HeaderReader())
-	if err != nil {
-		panic(fmt.Errorf("reading message header: %v", err))
+}
+
+// xpart returns the parsed message, with the message file as reader.
+func (ed *emailData) xpart() *message.Part {
+	if ed.part == nil {
+		ed.mr = ed.ar.acc.MessageReader(ed.m)
+		p, err := ed.m.LoadPart(ed.mr)
+		if err != nil {
+			panic(fmt.Errorf("load message part: %v", err))
+		}
+		ed.part = &p
 	}
-	return parseHeaderFields(header)
+	return ed.part
+}
+
+// xheaders returns the header fields of the message.
+func (ed *emailData) xheaders() []headerField {
+	if ed.fields == nil {
+		header, err := io.ReadAll(ed.xpart().HeaderReader())
+		if err != nil {
+			panic(fmt.Errorf("reading message header: %v", err))
+		}
+		ed.fields = parseHeaderFields(header)
+	}
+	return ed.fields
+}
+
+// xstructure returns the body structure and the derived lists of parts.
+func (ed *emailData) xstructure() *bodyPart {
+	if ed.root == nil {
+		ed.root = bodyStructure(ed.xpart())
+		ed.textBody, ed.htmlBody, ed.attachments = bodyLists(ed.root)
+	}
+	return ed.root
+}
+
+// xbodyValues returns the decoded values of the text parts in the requested lists.
+func (ed *emailData) xbodyValues(req emailGetRequest) map[string]bodyValue {
+	ed.xstructure()
+	r := map[string]bodyValue{}
+	add := func(bp *bodyPart) {
+		if bp.PartID == "" || !strings.HasPrefix(bp.Type, "text/") {
+			return
+		}
+		if _, ok := r[bp.PartID]; !ok {
+			r[bp.PartID] = bp.xbodyValue(req.MaxBodyValueBytes)
+		}
+	}
+	if req.FetchAllBodyValues {
+		ed.root.walk(add)
+	}
+	if req.FetchTextBodyValues {
+		for _, bp := range ed.textBody {
+			add(bp)
+		}
+	}
+	if req.FetchHTMLBodyValues {
+		for _, bp := range ed.htmlBody {
+			add(bp)
+		}
+	}
+	return r
+}
+
+// xpreview returns the preview, from the database if available, otherwise
+// generated. ../rfc/8621:2135
+//
+// todo: store generated previews, like the webmail does.
+func (ed *emailData) xpreview() string {
+	if ed.m.Preview != nil {
+		return previewText(*ed.m.Preview)
+	}
+	s, err := ed.xpart().Preview(ed.ar.log)
+	if err != nil {
+		ed.ar.log.Debugx("generating preview", err, slog.Int64("msgid", ed.m.ID))
+	}
+	return previewText(s)
 }
 
 // emailProps returns the requested properties for a message.
-func (ar *apiRequest) emailProps(m store.Message, properties []string) map[string]any {
-	// Header fields are only read from the message file when needed.
-	var fields []headerField
-	headers := func() []headerField {
-		if fields == nil {
-			fields = ar.xmessageHeaderFields(m)
+func (ar *apiRequest) emailProps(m store.Message, req emailGetRequest, properties, bodyProperties []string) map[string]any {
+	// The message file is only opened when needed.
+	ed := &emailData{ar: ar, m: m}
+	defer ed.close()
+	headers := ed.xheaders
+	partList := func(l []*bodyPart) []any {
+		r := []any{}
+		for _, bp := range l {
+			r = append(r, bp.xprops(m.ID, bodyProperties, false))
 		}
-		return fields
+		return r
 	}
 
 	r := map[string]any{}
@@ -193,6 +277,24 @@ func (ar *apiRequest) emailProps(m store.Message, properties []string) map[strin
 				l = append(l, jmap.EmailHeader{Name: f.Name, Value: headerRaw(f.Raw)})
 			}
 			r[p] = l
+		case "bodyStructure":
+			r[p] = ed.xstructure().xprops(m.ID, bodyProperties, true)
+		case "bodyValues":
+			r[p] = ed.xbodyValues(req)
+		case "textBody":
+			ed.xstructure()
+			r[p] = partList(ed.textBody)
+		case "htmlBody":
+			ed.xstructure()
+			r[p] = partList(ed.htmlBody)
+		case "attachments":
+			ed.xstructure()
+			r[p] = partList(ed.attachments)
+		case "hasAttachment":
+			ed.xstructure()
+			r[p] = hasAttachment(ed.attachments)
+		case "preview":
+			r[p] = ed.xpreview()
 		default:
 			if hp, ok := emailHeaderProperties[p]; ok {
 				r[p] = hp.value(headers())
@@ -216,6 +318,7 @@ func methodEmailGet(ar *apiRequest, args json.RawMessage) any {
 		req.Properties = emailDefaultProperties
 	}
 	properties := xcheckEmailProperties(req.Properties)
+	bodyProperties := xcheckBodyProperties(req.BodyProperties)
 	if req.MaxBodyValueBytes < 0 {
 		xmethodErrorf(jmap.ErrorInvalidArguments, "maxBodyValueBytes must be >= 0")
 	}
@@ -244,7 +347,7 @@ func methodEmailGet(ar *apiRequest, args json.RawMessage) any {
 				xmethodErrorf(jmap.ErrorRequestTooLarge, "too many emails, max %d, request by id", maxObjectsInGet)
 			}
 			for _, m := range l {
-				resp.List = append(resp.List, ar.emailProps(m, properties))
+				resp.List = append(resp.List, ar.emailProps(m, req, properties, bodyProperties))
 			}
 			return
 		}
@@ -265,7 +368,7 @@ func methodEmailGet(ar *apiRequest, args json.RawMessage) any {
 				resp.NotFound = append(resp.NotFound, id)
 				continue
 			}
-			resp.List = append(resp.List, ar.emailProps(m, properties))
+			resp.List = append(resp.List, ar.emailProps(m, req, properties, bodyProperties))
 		}
 	})
 	return resp

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -112,29 +113,36 @@ func TestEmail(t *testing.T) {
 	tchanges(t, s, "Thread/changes", state0, 0, testChanges{created: []string{t1, t2}, newState: state1})
 
 	// Get with default properties.
+	e1body := map[string]any{"partId": "1", "blobId": formatID(prefixBlob, m1.ID) + "_1", "size": float64(4), "name": nil, "type": "text/plain", "charset": "us-ascii", "disposition": nil, "cid": nil, "language": nil, "location": nil}
 	var resp jmap.GetResponse[map[string]any]
 	tcall1(t, s, "Email/get", `{"accountId": "`+accID+`", "ids": ["`+e1+`", "e999", "x1"]}`, &resp)
 	tcompare(t, resp.State, state1)
 	tcompare(t, resp.NotFound, []string{"e999", "x1"})
 	tcompare(t, resp.List, []map[string]any{{
-		"id":         e1,
-		"blobId":     formatID(prefixBlob, m1.ID),
-		"threadId":   t1,
-		"mailboxIds": map[string]any{inboxID: true},
-		"keywords":   map[string]any{"$seen": true, "$flagged": true, "custom": true},
-		"size":       float64(m1.Size),
-		"receivedAt": "2026-12-14T09:20:30Z",
-		"messageId":  []any{"m1@mox.example"},
-		"inReplyTo":  nil,
-		"references": nil,
-		"sender":     nil,
-		"from":       []any{map[string]any{"name": nil, "email": "other@mox.example"}},
-		"to":         nil,
-		"cc":         nil,
-		"bcc":        nil,
-		"replyTo":    nil,
-		"subject":    "hi",
-		"sentAt":     nil,
+		"id":            e1,
+		"blobId":        formatID(prefixBlob, m1.ID),
+		"threadId":      t1,
+		"mailboxIds":    map[string]any{inboxID: true},
+		"keywords":      map[string]any{"$seen": true, "$flagged": true, "custom": true},
+		"size":          float64(m1.Size),
+		"receivedAt":    "2026-12-14T09:20:30Z",
+		"messageId":     []any{"m1@mox.example"},
+		"inReplyTo":     nil,
+		"references":    nil,
+		"sender":        nil,
+		"from":          []any{map[string]any{"name": nil, "email": "other@mox.example"}},
+		"to":            nil,
+		"cc":            nil,
+		"bcc":           nil,
+		"replyTo":       nil,
+		"subject":       "hi",
+		"sentAt":        nil,
+		"hasAttachment": false,
+		"preview":       "hi",
+		"bodyValues":    map[string]any{},
+		"textBody":      []any{e1body},
+		"htmlBody":      []any{e1body},
+		"attachments":   []any{},
 	}})
 
 	// Header properties.
@@ -229,4 +237,156 @@ func TestEmail(t *testing.T) {
 
 	tcallErr(t, s, "Email/changes", `{"accountId": "`+accID+`", "sinceState": "999999"}`, jmap.ErrorCannotCalculateChanges)
 	tcallErr(t, s, "Thread/changes", `{"accountId": "`+accID+`", "sinceState": "x"}`, jmap.ErrorCannotCalculateChanges)
+}
+
+func TestEmailBody(t *testing.T) {
+	defer testSetup(t)()
+
+	s := NewServer(100*1024, "/jmap/", false).(server)
+	accID := accountID("mjl")
+
+	acc, err := store.OpenAccount(pkglog, "mjl", false)
+	tcheckf(t, err, "open account")
+	defer func() {
+		err := acc.Close()
+		tcheckf(t, err, "close account")
+	}()
+
+	msg := strings.ReplaceAll(`From: <other@mox.example>
+Subject: body
+Message-Id: <body@mox.example>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary=outer
+
+--outer
+Content-Type: multipart/alternative; boundary=alt
+
+--alt
+Content-Type: text/plain; charset=iso-8859-1
+Content-Transfer-Encoding: quoted-printable
+
+caf=E9 is <b>fine</b>
+--alt
+Content-Type: text/html; charset=utf-8
+Content-Language: en, nl
+
+<p>café <b>is</b> fine</p>
+--alt--
+--outer
+Content-Type: application/pdf; name=doc.pdf
+Content-Disposition: attachment; filename="doc.pdf"
+Content-Transfer-Encoding: base64
+Content-ID: <doc@mox.example>
+
+aGVsbG8=
+--outer
+Content-Type: text/plain; charset=x-bogus
+
+bogus
+charset
+--outer--
+`, "\n", "\r\n")
+	m := tdeliverMsg(t, acc, "Inbox", store.Message{}, msg)
+	eid := formatID(prefixEmail, m.ID)
+	blob := func(partID string) string { return bodyPartBlobID(m.ID, partID) }
+
+	var resp jmap.GetResponse[map[string]any]
+	tcall1(t, s, "Email/get", `{"accountId": "`+accID+`", "ids": ["`+eid+`"], "properties": ["bodyStructure", "textBody", "htmlBody", "attachments", "hasAttachment", "preview", "bodyValues"], "bodyProperties": ["partId", "blobId", "type", "name", "disposition", "cid", "language"], "fetchAllBodyValues": true, "maxBodyValueBytes": 9}`, &resp)
+
+	part := func(partID, typ string, name, disp, cid, lang any) map[string]any {
+		return map[string]any{"partId": partID, "blobId": blob(partID), "type": typ, "name": name, "disposition": disp, "cid": cid, "language": lang}
+	}
+	plain := part("1.1", "text/plain", nil, nil, nil, nil)
+	html := part("1.2", "text/html", nil, nil, nil, []any{"en", "nl"})
+	pdf := part("2", "application/pdf", "doc.pdf", "attachment", "doc@mox.example", nil)
+	bogus := part("3", "text/plain", nil, nil, nil, nil)
+	multi := func(typ string, subParts ...any) map[string]any {
+		return map[string]any{"partId": nil, "blobId": nil, "type": typ, "name": nil, "disposition": nil, "cid": nil, "language": nil, "subParts": subParts}
+	}
+	tcompare(t, resp.List, []map[string]any{{
+		"id":            eid,
+		"bodyStructure": multi("multipart/mixed", multi("multipart/alternative", plain, html), pdf, bogus),
+		"textBody":      []any{plain, bogus},
+		"htmlBody":      []any{html, bogus},
+		"attachments":   []any{pdf},
+		"hasAttachment": true,
+		"preview":       "café is <b>fine</b>",
+		"bodyValues": map[string]any{
+			// Truncated at 9 bytes, not in the middle of the é, or in an html tag.
+			"1.1": map[string]any{"value": "café is ", "isEncodingProblem": false, "isTruncated": true},
+			"1.2": map[string]any{"value": "<p>café ", "isEncodingProblem": false, "isTruncated": true},
+			"3":   map[string]any{"value": "bogus\ncha", "isEncodingProblem": true, "isTruncated": true},
+		},
+	}})
+
+	// Only text body values, untruncated, CRLF replaced with LF. The CRLF before a boundary is part of the
+	// boundary.
+	tcall1(t, s, "Email/get", `{"accountId": "`+accID+`", "ids": ["`+eid+`"], "properties": ["bodyValues"], "fetchTextBodyValues": true}`, &resp)
+	tcompare(t, resp.List, []map[string]any{{
+		"id": eid,
+		"bodyValues": map[string]any{
+			"1.1": map[string]any{"value": "café is <b>fine</b>", "isEncodingProblem": false, "isTruncated": false},
+			"3":   map[string]any{"value": "bogus\ncharset", "isEncodingProblem": true, "isTruncated": false},
+		},
+	}})
+
+	// Header properties on parts.
+	tcall1(t, s, "Email/get", `{"accountId": "`+accID+`", "ids": ["`+eid+`"], "properties": ["attachments"], "bodyProperties": ["size", "header:Content-Transfer-Encoding:asText", "headers"]}`, &resp)
+	tcompare(t, resp.List, []map[string]any{{
+		"id": eid,
+		"attachments": []any{map[string]any{
+			"size": float64(5),
+			"header:Content-Transfer-Encoding:asText": "base64",
+			"headers": []any{
+				map[string]any{"name": "Content-Type", "value": " application/pdf; name=doc.pdf"},
+				map[string]any{"name": "Content-Disposition", "value": ` attachment; filename="doc.pdf"`},
+				map[string]any{"name": "Content-Transfer-Encoding", "value": " base64"},
+				map[string]any{"name": "Content-ID", "value": " <doc@mox.example>"},
+			},
+		}},
+	}})
+
+	tcallErr(t, s, "Email/get", `{"accountId": "`+accID+`", "ids": [], "bodyProperties": ["bogus"]}`, jmap.ErrorInvalidArguments)
+}
+
+// Example from the RFC for determining textBody, htmlBody and attachments.
+// ../rfc/8621:2303
+func TestBodyLists(t *testing.T) {
+	leaf := func(id, typ, disp string) *bodyPart {
+		return &bodyPart{PartID: id, Type: typ, Disposition: disp}
+	}
+	multi := func(typ string, subParts ...*bodyPart) *bodyPart {
+		return &bodyPart{Type: typ, SubParts: subParts}
+	}
+	root := multi("multipart/mixed",
+		leaf("A", "text/plain", "inline"),
+		multi("multipart/mixed",
+			multi("multipart/alternative",
+				multi("multipart/mixed",
+					leaf("B", "text/plain", "inline"),
+					leaf("C", "image/jpeg", "inline"),
+					leaf("D", "text/plain", "inline"),
+				),
+				multi("multipart/related",
+					leaf("E", "text/html", ""),
+					leaf("F", "image/jpeg", ""),
+				),
+			),
+			leaf("G", "image/jpeg", "attachment"),
+			leaf("H", "application/x-excel", ""),
+			leaf("J", "message/rfc822", ""),
+		),
+		leaf("K", "text/plain", "inline"),
+	)
+	ids := func(l []*bodyPart) string {
+		var s string
+		for _, bp := range l {
+			s += bp.PartID
+		}
+		return s
+	}
+	textBody, htmlBody, attachments := bodyLists(root)
+	tcompare(t, ids(textBody), "ABCDK")
+	tcompare(t, ids(htmlBody), "AEK")
+	tcompare(t, ids(attachments), "CFGHJ")
 }

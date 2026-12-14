@@ -15,7 +15,7 @@
 // password.
 package jmapserver
 
-// todo: implement download and upload endpoints.
+// todo: implement upload endpoint.
 // todo: cors headers, for web-based clients.
 
 import (
@@ -29,6 +29,7 @@ import (
 	"log/slog"
 	"net/http"
 	"runtime/debug"
+	"strings"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -97,7 +98,12 @@ func (s server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		endpoint = "eventsource"
 		handle = s.serveEventSource
 	default:
-		// todo: download, upload.
+		if strings.HasPrefix(r.URL.Path, "/download/") {
+			endpoint = "download"
+			handle = s.serveDownload
+			break
+		}
+		// todo: upload.
 		http.NotFound(w, r)
 		return
 	}

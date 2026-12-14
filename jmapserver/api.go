@@ -93,9 +93,9 @@ type apiRequest struct {
 }
 
 // writeProblem writes a request-level error. ../rfc/8620:1081
-func writeProblem(log mlog.Log, w http.ResponseWriter, p jmap.ProblemDetails) {
+func writeProblem(log mlog.Log, w http.ResponseWriter, endpoint string, p jmap.ProblemDetails) {
 	log.Debugx("jmap request-level error", p)
-	metricResults.WithLabelValues("api", "problem").Inc()
+	metricResults.WithLabelValues(endpoint, "problem").Inc()
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(p.Status)
 	enc := json.NewEncoder(w)
@@ -114,7 +114,7 @@ func (s server) serveAPI(log mlog.Log, w http.ResponseWriter, r *http.Request, a
 	}
 
 	problem := func(typ string, status int, limit, format string, args ...any) {
-		writeProblem(log, w, jmap.ProblemDetails{Type: typ, Status: status, Limit: limit, Detail: fmt.Sprintf(format, args...)})
+		writeProblem(log, w, "api", jmap.ProblemDetails{Type: typ, Status: status, Limit: limit, Detail: fmt.Sprintf(format, args...)})
 	}
 
 	if !apiLimiter.acquire(acc.Name) {

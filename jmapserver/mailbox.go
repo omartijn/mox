@@ -195,7 +195,7 @@ func methodMailboxGet(ar *apiRequest, args json.RawMessage) any {
 
 // methodMailboxChanges implements Mailbox/changes. ../rfc/8621:740
 func methodMailboxChanges(ar *apiRequest, args json.RawMessage) any {
-	req, since, maxChanges := ar.xparseChangesRequest(args)
+	req, since, limit := ar.xparseChangesRequest(args)
 
 	var resp jmap.MailboxChangesResponse
 	ar.xdbread(func(tx *bstore.Tx) {
@@ -213,7 +213,7 @@ func methodMailboxChanges(ar *apiRequest, args json.RawMessage) any {
 			panic(fmt.Errorf("listing changed mailboxes: %v", err))
 		}
 
-		r := xcomputeChanges(tx, ar.acc, records, since, current, maxChanges, prefixMailbox)
+		r := xcomputeChanges(tx, ar.acc, records, false, since, current, limit, prefixMailbox)
 		resp = jmap.MailboxChangesResponse{
 			ChangesResponse: jmap.ChangesResponse{
 				AccountID:      ar.accountID,

@@ -54,6 +54,9 @@ func (ar *apiRequest) xdbread(fn func(tx *bstore.Tx)) {
 // apart. ../rfc/8620:317
 const (
 	prefixMailbox = "m"
+	prefixEmail   = "e"
+	prefixThread  = "t"
+	prefixBlob    = "b"
 )
 
 func formatID(prefix string, id int64) string {
@@ -146,7 +149,7 @@ type changeRecord struct {
 	ID        int64
 	CreateSeq store.ModSeq
 	ModSeq    store.ModSeq
-	Expunged  bool
+	Expunged  bool // Or otherwise not visible, e.g. messages with \Deleted flag.
 }
 
 // changesResult is the result of computing changes.
@@ -156,33 +159,49 @@ type changesResult struct {
 	HasMoreChanges              bool
 }
 
+// changesLimit is the maximum number of ids in a /changes response.
+type changesLimit struct {
+	// Changes are returned in multiple responses when there are more than max.
+	max int
+
+	// Maximum requested by the client, 0 if none. If more than max records changed
+	// with a single modseq, they are returned together if they fit within the
+	// client's maximum. Changes with the same modseq cannot be split over responses.
+	client int
+}
+
 // xparseChangesRequest parses the arguments of a /changes call, checks the
-// account, and returns the parsed sinceState and the effective maximum number of
+// account, and returns the parsed sinceState and the limit for the number of
 // changes.
-func (ar *apiRequest) xparseChangesRequest(args json.RawMessage) (req jmap.ChangesRequest, since store.ModSeq, maxChanges int) {
+func (ar *apiRequest) xparseChangesRequest(args json.RawMessage) (req jmap.ChangesRequest, since store.ModSeq, limit changesLimit) {
 	xparseArgs(args, &req)
 	ar.xcheckAccount(req.AccountID)
-	maxChanges = defaultMaxChanges
+	limit.max = defaultMaxChanges
 	if req.MaxChanges != nil {
 		// ../rfc/8620:1700
 		if *req.MaxChanges <= 0 {
 			xmethodErrorf(jmap.ErrorInvalidArguments, "maxChanges must be > 0")
 		}
-		maxChanges = int(min(*req.MaxChanges, int64(maxChanges)))
+		limit.client = int(min(*req.MaxChanges, 1<<31-1))
+		limit.max = min(limit.client, limit.max)
 	}
 	since, ok := parseState(req.SinceState)
 	if !ok {
 		xmethodErrorf(jmap.ErrorCannotCalculateChanges, "invalid state")
 	}
-	return req, since, maxChanges
+	return req, since, limit
 }
 
 // xcomputeChanges returns the changes for records, which must have a ModSeq >
 // since, and must be sorted by ModSeq. current is the current state, returned as
-// new state if all changes fit in maxChanges. Records with the same ModSeq are
-// never split over responses, so the new state is always a valid state.
+// new state if all changes fit in the limit and records is complete. If
+// truncated is set, records holds only part of the changes, and records with the
+// last ModSeq in records must be complete. Records with the same ModSeq are never
+// split over responses, so the new state is always a valid state. If the changes
+// for the first ModSeq don't fit in the limit, they are all returned, unless the
+// client asked for fewer, then we cannot calculate the changes.
 // ../rfc/8620:1761
-func xcomputeChanges(tx *bstore.Tx, acc *store.Account, records []changeRecord, since, current store.ModSeq, maxChanges int, prefix string) (r changesResult) {
+func xcomputeChanges(tx *bstore.Tx, acc *store.Account, records []changeRecord, truncated bool, since, current store.ModSeq, limit changesLimit, prefix string) (r changesResult) {
 	// We cannot go back to before expunged records were removed. And we cannot go
 	// back from a state we haven't handed out yet. ../rfc/8620:1826
 	highestDeleted, err := acc.HighestDeletedModSeq(tx)
@@ -215,10 +234,10 @@ func xcomputeChanges(tx *bstore.Tx, acc *store.Account, records []changeRecord, 
 			}
 		}
 		count := len(created) + len(updated) + len(destroyed)
-		if n+count > maxChanges {
+		if n+count > limit.max && (r.NewState != 0 || limit.client > 0 && count > limit.client) {
 			if r.NewState == 0 {
 				// We cannot split changes with the same modseq.
-				xmethodErrorf(jmap.ErrorCannotCalculateChanges, "too many changes for a single state, cannot return intermediate state with maxChanges %d", maxChanges)
+				xmethodErrorf(jmap.ErrorCannotCalculateChanges, "too many changes for a single state, cannot return intermediate state with maxChanges %d", limit.client)
 			}
 			r.HasMoreChanges = true
 			break
@@ -228,6 +247,11 @@ func xcomputeChanges(tx *bstore.Tx, acc *store.Account, records []changeRecord, 
 		r.Updated = append(r.Updated, updated...)
 		r.Destroyed = append(r.Destroyed, destroyed...)
 		r.NewState = modseq
+	}
+	if !r.HasMoreChanges && truncated && len(records) > 0 {
+		// We may have fewer ids than maxChanges because records were created and
+		// destroyed, but there are more changes.
+		r.HasMoreChanges = true
 	}
 	if !r.HasMoreChanges {
 		r.NewState = current

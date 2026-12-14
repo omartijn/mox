@@ -75,21 +75,26 @@ func tcallErr(t *testing.T, s server, method string, args string, expType string
 
 var tdeliverCount int
 
-// tdeliver delivers a simple message to the mailbox.
+// tdeliver delivers a simple message to the mailbox, with a unique message-id.
 func tdeliver(t *testing.T, acc *store.Account, mailbox string, flags store.Flags) store.Message {
 	t.Helper()
-	var m store.Message
+	// Unique message-id, otherwise messages are in the same thread.
+	tdeliverCount++
+	msg := fmt.Sprintf("From: <other@mox.example>\r\nTo: <mjl@mox.example>\r\nSubject: test\r\nMessage-Id: <test%d@mox.example>\r\n\r\ntest\r\n", tdeliverCount)
+	return tdeliverMsg(t, acc, mailbox, store.Message{Flags: flags}, msg)
+}
+
+// tdeliverMsg delivers msg to the mailbox, with fields from m.
+func tdeliverMsg(t *testing.T, acc *store.Account, mailbox string, m store.Message, msg string) store.Message {
+	t.Helper()
 	acc.WithWLock(func() {
 		msgFile, err := store.CreateMessageTemp(pkglog, "jmapserver-test")
 		tcheckf(t, err, "create temp message")
 		defer os.Remove(msgFile.Name())
 		defer msgFile.Close()
-		// Unique message-id, otherwise messages are in the same thread.
-		tdeliverCount++
-		msg := fmt.Sprintf("From: <other@mox.example>\r\nTo: <mjl@mox.example>\r\nSubject: test\r\nMessage-Id: <test%d@mox.example>\r\n\r\ntest\r\n", tdeliverCount)
 		_, err = msgFile.Write([]byte(msg))
 		tcheckf(t, err, "write message")
-		m = store.Message{Flags: flags, Size: int64(len(msg))}
+		m.Size = int64(len(msg))
 		err = acc.DeliverMailbox(pkglog, mailbox, "", &m, msgFile)
 		tcheckf(t, err, "deliver message")
 	})

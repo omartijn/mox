@@ -54,3 +54,9 @@ type MailboxChangesResponse struct {
 	// changed.
 	UpdatedProperties []string `json:"updatedProperties"`
 }
+
+// Thread is a list of emails that belong together, e.g. replies. ../rfc/8621:1102
+type Thread struct {
+	ID       string   `json:"id"`
+	EmailIDs []string `json:"emailIds"` // Sorted by receivedAt, oldest first.
+}

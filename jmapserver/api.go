@@ -58,6 +58,10 @@ func init() {
 		"Core/echo":       {jmap.CapabilityCore, methodCoreEcho},
 		"Mailbox/get":     {jmap.CapabilityMail, methodMailboxGet},
 		"Mailbox/changes": {jmap.CapabilityMail, methodMailboxChanges},
+		"Email/get":       {jmap.CapabilityMail, methodEmailGet},
+		"Email/changes":   {jmap.CapabilityMail, methodEmailChanges},
+		"Thread/get":      {jmap.CapabilityMail, methodThreadGet},
+		"Thread/changes":  {jmap.CapabilityMail, methodThreadChanges},
 	}
 }
 

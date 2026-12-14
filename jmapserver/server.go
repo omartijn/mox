@@ -15,7 +15,7 @@
 // password.
 package jmapserver
 
-// todo: implement api, download, upload and eventsource endpoints.
+// todo: implement download, upload and eventsource endpoints.
 // todo: cors headers, for web-based clients.
 
 import (
@@ -90,8 +90,11 @@ func (s server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/":
 		endpoint = "session"
 		handle = s.serveSession
+	case "/api/":
+		endpoint = "api"
+		handle = s.serveAPI
 	default:
-		// todo: api, download, upload, eventsource.
+		// todo: download, upload, eventsource.
 		http.NotFound(w, r)
 		return
 	}

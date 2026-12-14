@@ -5,6 +5,11 @@
 // implements the server side for mox.
 package jmap
 
+import (
+	"encoding/json"
+	"fmt"
+)
+
 // Capability URIs, used as keys in Session.Capabilities,
 // Account.AccountCapabilities and Session.PrimaryAccounts, and in the "using"
 // field of requests.
@@ -84,4 +89,138 @@ type Account struct {
 	// Capability URIs for methods that can be used with this account, with
 	// capability-specific values. ../rfc/8620:604
 	AccountCapabilities map[string]any `json:"accountCapabilities"`
+}
+
+// Request is an API request, POSTed to Session.APIURL. ../rfc/8620:882
+type Request struct {
+	// Capabilities the client wants to use. Methods of capabilities not listed cannot
+	// be used. ../rfc/8620:471
+	Using []string `json:"using"`
+
+	// Calls to execute, sequentially.
+	MethodCalls []Invocation `json:"methodCalls"`
+
+	// Optional initial map of client-specified creation ids to server-assigned ids.
+	// If present, the response includes the map, with created ids added.
+	// ../rfc/8620:908
+	CreatedIDs map[string]string `json:"createdIds,omitzero"`
+}
+
+// Response is the response to a Request. ../rfc/8620:975
+type Response struct {
+	// Responses for the method calls, in order. A method call can result in multiple
+	// responses.
+	MethodResponses []Invocation `json:"methodResponses"`
+
+	// Only present if present in the request. ../rfc/8620:986
+	CreatedIDs map[string]string `json:"createdIds,omitzero"`
+
+	// Session.State, so clients know when to fetch the session again.
+	SessionState string `json:"sessionState"`
+}
+
+// Invocation is a method call or method response. In JSON, it is represented as an
+// array with name, arguments and call id. ../rfc/8620:865
+type Invocation struct {
+	// Name of method, e.g. "Core/echo". For responses, the method name or "error".
+	Name string
+
+	// Arguments, must be a JSON object.
+	Arguments json.RawMessage
+
+	// Client-chosen identifier of the method call, also set on the responses of the
+	// call.
+	CallID string
+}
+
+// MarshalJSON marshals the invocation as JSON array.
+func (inv Invocation) MarshalJSON() ([]byte, error) {
+	args := inv.Arguments
+	if args == nil {
+		args = json.RawMessage("{}")
+	}
+	return json.Marshal([]any{inv.Name, args, inv.CallID})
+}
+
+// UnmarshalJSON parses an invocation from a JSON array with a name, arguments
+// object and call id.
+func (inv *Invocation) UnmarshalJSON(buf []byte) error {
+	var l []json.RawMessage
+	if err := json.Unmarshal(buf, &l); err != nil {
+		return fmt.Errorf("parsing invocation: %w", err)
+	}
+	if len(l) != 3 {
+		return fmt.Errorf("invocation must have 3 elements, got %d", len(l))
+	}
+	var name, callID string
+	if err := json.Unmarshal(l[0], &name); err != nil || l[0][0] != '"' {
+		return fmt.Errorf("invocation name must be a string")
+	}
+	if err := json.Unmarshal(l[2], &callID); err != nil || l[2][0] != '"' {
+		return fmt.Errorf("invocation call id must be a string")
+	}
+	if l[1][0] != '{' {
+		return fmt.Errorf("invocation arguments must be an object")
+	}
+	*inv = Invocation{name, l[1], callID}
+	return nil
+}
+
+// Problem types for request-level errors. ../rfc/8620:1079
+const (
+	ProblemUnknownCapability = "urn:ietf:params:jmap:error:unknownCapability"
+	ProblemNotJSON           = "urn:ietf:params:jmap:error:notJSON"
+	ProblemNotRequest        = "urn:ietf:params:jmap:error:notRequest"
+	ProblemLimit             = "urn:ietf:params:jmap:error:limit"
+)
+
+// ProblemDetails is the body of an HTTP response for a request-level error, with
+// content-type application/problem+json. ../rfc/8620:1081 ../rfc/7807:160
+type ProblemDetails struct {
+	Type   string `json:"type"` // One of the Problem* constants.
+	Status int    `json:"status"`
+	Detail string `json:"detail,omitempty"`
+	Limit  string `json:"limit,omitempty"` // For ProblemLimit, the name of the limit, e.g. "maxSizeRequest".
+}
+
+// Error implements the error interface.
+func (p ProblemDetails) Error() string {
+	return fmt.Sprintf("%s (status %d): %s", p.Type, p.Status, p.Detail)
+}
+
+// Method-level error types. ../rfc/8620:1137
+const (
+	ErrorServerUnavailable           = "serverUnavailable"
+	ErrorServerFail                  = "serverFail"
+	ErrorServerPartialFail           = "serverPartialFail"
+	ErrorUnknownMethod               = "unknownMethod"
+	ErrorInvalidArguments            = "invalidArguments"
+	ErrorInvalidResultReference      = "invalidResultReference"
+	ErrorForbidden                   = "forbidden"
+	ErrorAccountNotFound             = "accountNotFound"
+	ErrorAccountNotSupportedByMethod = "accountNotSupportedByMethod"
+	ErrorAccountReadOnly             = "accountReadOnly"
+)
+
+// MethodError is the arguments of an "error" method response.
+type MethodError struct {
+	Type        string `json:"type"` // One of the Error* constants, or a method-specific error.
+	Description string `json:"description,omitempty"`
+}
+
+// Error implements the error interface.
+func (e MethodError) Error() string {
+	if e.Description == "" {
+		return e.Type
+	}
+	return e.Type + ": " + e.Description
+}
+
+// ResultReference refers to (part of) a response of an earlier method call in
+// the same request. Used as value of an argument whose name is prefixed with "#".
+// ../rfc/8620:1220
+type ResultReference struct {
+	ResultOf string `json:"resultOf"` // Call id of earlier method call.
+	Name     string `json:"name"`     // Name of the response of that method call.
+	Path     string `json:"path"`     // JSON Pointer, RFC 6901, with "*" for mapping over arrays.
 }

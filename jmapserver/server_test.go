@@ -33,7 +33,13 @@ func tcompare(t *testing.T, got, expect any) {
 	}
 }
 
-func TestSession(t *testing.T) {
+const password = "test1234"
+
+// testSetup initializes a fresh data directory, with password set for account
+// "mjl". The returned function must be called to clean up.
+func testSetup(t *testing.T) (cleanup func()) {
+	t.Helper()
+
 	mox.LimitersInit()
 	os.RemoveAll("../testdata/jmapserver/data")
 	mox.Context = ctxbg
@@ -41,23 +47,26 @@ func TestSession(t *testing.T) {
 	mox.MustLoadConfig(true, false)
 	err := store.Init(ctxbg)
 	tcheckf(t, err, "store init")
-	defer func() {
-		err := store.Close()
-		tcheckf(t, err, "store close")
-	}()
-	defer store.Switchboard()()
+	switchStop := store.Switchboard()
 
 	log := mlog.New("jmapserver", nil)
 	acc, err := store.OpenAccount(log, "mjl", false)
 	tcheckf(t, err, "open account")
-	const password = "test1234"
 	err = acc.SetPassword(log, password)
 	tcheckf(t, err, "set password")
-	defer func() {
+
+	return func() {
 		err := acc.Close()
 		log.Check(err, "closing account")
 		acc.WaitClosed()
-	}()
+		switchStop()
+		err = store.Close()
+		tcheckf(t, err, "store close")
+	}
+}
+
+func TestSession(t *testing.T) {
+	defer testSetup(t)()
 
 	// Server expects the mount path to be stripped already, except the trailing slash.
 	s := NewServer(100*1024, "/jmap/", false).(server)

@@ -69,6 +69,12 @@ func init() {
 		"Identity/get":         {jmap.CapabilitySubmission, methodIdentityGet},
 		"Identity/changes":     {jmap.CapabilitySubmission, methodIdentityChanges},
 		"Identity/set":         {jmap.CapabilitySubmission, methodIdentitySet},
+
+		"EmailSubmission/get":          {jmap.CapabilitySubmission, methodEmailSubmissionGet},
+		"EmailSubmission/changes":      {jmap.CapabilitySubmission, methodEmailSubmissionChanges},
+		"EmailSubmission/query":        {jmap.CapabilitySubmission, methodEmailSubmissionQuery},
+		"EmailSubmission/queryChanges": {jmap.CapabilitySubmission, methodEmailSubmissionQueryChanges},
+		"EmailSubmission/set":          {jmap.CapabilitySubmission, methodEmailSubmissionSet},
 	}
 }
 
@@ -265,9 +271,22 @@ func (ar *apiRequest) process(inv jmap.Invocation) {
 
 	args := ar.xresolveReferences(inv.Arguments)
 	result := m.fn(ar, args)
+	ic, isImplicit := result.(implicitCall)
+	if isImplicit {
+		result = ic.response
+	}
 	ar.addResponse(inv.Name, result, inv.CallID)
 	metricMethodResults.WithLabelValues(metricName, "ok").Inc()
 	log.Debug("jmap method call ok")
+
+	// The response for an implicit call follows, with the same call id.
+	if isImplicit {
+		buf, err := json.Marshal(ic.args)
+		if err != nil {
+			panic(fmt.Errorf("marshal implicit call arguments: %v", err))
+		}
+		ar.process(jmap.Invocation{Name: ic.method, Arguments: buf, CallID: inv.CallID})
+	}
 }
 
 // addResponse marshals v and adds it as response.

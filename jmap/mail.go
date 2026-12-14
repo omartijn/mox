@@ -107,3 +107,49 @@ type Identity struct {
 
 // SetError type for Identity/set create. ../rfc/8621:4072
 const SetErrorForbiddenFrom = "forbiddenFrom"
+
+// EmailSubmission is the submission of an email for delivery. ../rfc/8621:4131
+type EmailSubmission struct {
+	ID             string                    `json:"id"`
+	IdentityID     string                    `json:"identityId"`
+	EmailID        string                    `json:"emailId"`
+	ThreadID       string                    `json:"threadId"`
+	Envelope       *Envelope                 `json:"envelope"`
+	SendAt         string                    `json:"sendAt"`
+	UndoStatus     string                    `json:"undoStatus"` // "pending", "final" or "canceled".
+	DeliveryStatus map[string]DeliveryStatus `json:"deliveryStatus"`
+	DSNBlobIDs     []string                  `json:"dsnBlobIds"`
+	MDNBlobIDs     []string                  `json:"mdnBlobIds"`
+}
+
+// Envelope is the SMTP envelope for an email submission. ../rfc/8621:4162
+type Envelope struct {
+	MailFrom Address   `json:"mailFrom"`
+	RcptTo   []Address `json:"rcptTo"`
+}
+
+// Address is an SMTP address with parameters, for MAIL FROM or RCPT TO.
+// ../rfc/8621:4185
+type Address struct {
+	Email      string             `json:"email"`
+	Parameters map[string]*string `json:"parameters"`
+}
+
+// DeliveryStatus is the delivery status of an email submission for a recipient.
+// ../rfc/8621:4285
+type DeliveryStatus struct {
+	SMTPReply string `json:"smtpReply"`
+	Delivered string `json:"delivered"` // "queued", "yes", "no" or "unknown".
+	Displayed string `json:"displayed"` // "unknown" or "yes".
+}
+
+// SetError types for EmailSubmission/set. ../rfc/8621:4601
+const (
+	SetErrorInvalidEmail      = "invalidEmail"
+	SetErrorTooManyRecipients = "tooManyRecipients"
+	SetErrorNoRecipients      = "noRecipients"
+	SetErrorInvalidRecipients = "invalidRecipients"
+	SetErrorForbiddenMailFrom = "forbiddenMailFrom"
+	SetErrorForbiddenToSend   = "forbiddenToSend"
+	SetErrorCannotUnsend      = "cannotUnsend"
+)

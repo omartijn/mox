@@ -353,6 +353,10 @@ type SetError struct {
 	Description string   `json:"description,omitempty"`
 	Properties  []string `json:"properties,omitempty"` // For SetErrorInvalidProperties.
 	NotFound    []string `json:"notFound,omitempty"`   // For SetErrorBlobNotFound.
+
+	// For EmailSubmission/set errors. ../rfc/8621:4582 ../rfc/8621:4619
+	MaxSize           *int64   `json:"maxSize,omitempty"`           // For SetErrorTooLarge.
+	InvalidRecipients []string `json:"invalidRecipients,omitempty"` // For SetErrorInvalidRecipients.
 }
 
 // SetError types. ../rfc/8620:2096

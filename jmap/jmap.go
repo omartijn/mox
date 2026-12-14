@@ -266,3 +266,18 @@ type ChangesResponse struct {
 	Updated        []string `json:"updated"`
 	Destroyed      []string `json:"destroyed"`
 }
+
+// StateChange is pushed to clients when the state of data types changes, through
+// an event source or a push subscription. ../rfc/8620:3491
+type StateChange struct {
+	Type string `json:"@type"` // Always "StateChange".
+
+	// Account id to type name (e.g. "Email") to new state, for types whose state
+	// changed.
+	Changed map[string]map[string]string `json:"changed"`
+}
+
+// EventSourcePing is the data for "ping" events on an event source. ../rfc/8620:4017
+type EventSourcePing struct {
+	Interval int64 `json:"interval"` // In seconds.
+}

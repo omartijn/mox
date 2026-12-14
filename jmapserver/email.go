@@ -29,6 +29,27 @@ func xemailState(tx *bstore.Tx) store.ModSeq {
 	return m.ModSeq
 }
 
+// xemailDeliveryState returns the current state for the "EmailDelivery" push
+// type, which must change when a new email is added, and should not change for
+// other changes. We use the highest CreateSeq of visible messages. It also changes
+// when the most recently added message is removed, which is harmless.
+// ../rfc/8621:434
+func xemailDeliveryState(tx *bstore.Tx) store.ModSeq {
+	var r store.ModSeq
+	q := bstore.QueryTx[store.Message](tx)
+	q.FilterEqual("Expunged", false)
+	q.FilterEqual("Deleted", false)
+	q.SortDesc("CreateSeq")
+	q.Limit(1)
+	m, err := q.Get()
+	if err == nil {
+		r = m.CreateSeq
+	} else if err != bstore.ErrAbsent {
+		panic(fmt.Errorf("get message with highest createseq: %v", err))
+	}
+	return r
+}
+
 // emailKeywords returns the JMAP keywords for a message. System flags are
 // translated to their "$" form. Keywords are already stored in lower case.
 // ../rfc/8621:1358

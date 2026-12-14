@@ -15,10 +15,14 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"xmjl.nl/bstore"
+
 	"github.com/mjl-/mox/jmap"
+	"github.com/mjl-/mox/store"
 )
 
 // testPushReceiver is a push service, receiving pushes for a client with
@@ -29,6 +33,9 @@ type testPushReceiver struct {
 	private *ecdh.PrivateKey
 	auth    []byte
 	pushes  chan testPush
+
+	sync.Mutex
+	statuses []int // Next response status codes, default 201.
 }
 
 type testPush struct {
@@ -53,7 +60,14 @@ func newTestPushReceiver(t *testing.T) *testPushReceiver {
 			buf = r.decrypt(buf)
 		}
 		r.pushes <- testPush{req.Header, buf}
-		w.WriteHeader(http.StatusCreated)
+		status := http.StatusCreated
+		r.Lock()
+		if len(r.statuses) > 0 {
+			status = r.statuses[0]
+			r.statuses = r.statuses[1:]
+		}
+		r.Unlock()
+		w.WriteHeader(status)
 	}))
 	pushAllowPrivateIPs = true
 	pushClient.Transport.(*http.Transport).TLSClientConfig = r.server.Client().Transport.(*http.Transport).TLSClientConfig
@@ -69,6 +83,12 @@ func (r *testPushReceiver) close() {
 // keys returns the keys with base64 padding, as Ltt.rs sends them.
 func (r *testPushReceiver) keys() string {
 	b64 := base64.URLEncoding.EncodeToString
+	return `{"p256dh": "` + b64(r.private.PublicKey().Bytes()) + `", "auth": "` + b64(r.auth) + `"}`
+}
+
+// keysUnpadded returns the keys without base64 padding, as is common for web push.
+func (r *testPushReceiver) keysUnpadded() string {
+	b64 := base64.RawURLEncoding.EncodeToString
 	return `{"p256dh": "` + b64(r.private.PublicKey().Bytes()) + `", "auth": "` + b64(r.auth) + `"}`
 }
 
@@ -129,6 +149,7 @@ func (r *testPushReceiver) expectNone() {
 
 func TestPushSubscription(t *testing.T) {
 	defer testSetup(t)()
+	defer stopPushers()
 
 	s := NewServer(100*1024, "/jmap/", false).(server)
 
@@ -303,4 +324,165 @@ func TestPublicIP(t *testing.T) {
 		tcompare(t, publicIP(netip.MustParseAddr(s)), exp)
 	}
 	tcompare(t, strings.Contains(checkPushURL("https://10.0.0.1/").Error(), "non-public"), true)
+}
+
+func TestPusher(t *testing.T) {
+	defer testSetup(t)()
+	defer stopPushers()
+
+	origCoalesce, origBackoff := pushCoalesce, pushBackoffMin
+	pushCoalesce = 10 * time.Millisecond
+	pushBackoffMin = 50 * time.Millisecond
+	defer func() {
+		pushCoalesce, pushBackoffMin = origCoalesce, origBackoff
+	}()
+
+	pushCreates.Lock()
+	clear(pushCreates.times)
+	pushCreates.Unlock()
+
+	s := NewServer(100*1024, "/jmap/", false).(server)
+	accID := accountID("mjl")
+
+	acc, err := store.OpenAccount(pkglog, "mjl", false)
+	tcheckf(t, err, "open account")
+	defer func() {
+		err := acc.Close()
+		tcheckf(t, err, "close account")
+	}()
+
+	recv := newTestPushReceiver(t)
+	defer recv.close()
+
+	// Create and verify a subscription.
+	subscribe := func(types string) string {
+		t.Helper()
+		var sr map[string]any
+		tcall1(t, s, "PushSubscription/set", `{"create": {"c": {"deviceClientId": "d", "url": "`+recv.server.URL+`/", "keys": `+recv.keysUnpadded()+`, "types": `+types+`}}}`, &sr)
+		id := sr["created"].(map[string]any)["c"].(map[string]any)["id"].(string)
+		var pv pushVerification
+		err := json.Unmarshal(recv.expectPush().body, &pv)
+		tcheckf(t, err, "parse verification")
+		tcall1(t, s, "PushSubscription/set", `{"update": {"`+id+`": {"verificationCode": "`+pv.VerificationCode+`"}}}`, &sr)
+		return id
+	}
+	expectStateChange := func(expChanged map[string]string, expUrgency string) {
+		t.Helper()
+		p := recv.expectPush()
+		var sc jmap.StateChange
+		err := json.Unmarshal(p.body, &sc)
+		tcheckf(t, err, "parse state change")
+		tcompare(t, sc.Type, "StateChange")
+		tcompare(t, sc.Changed, map[string]map[string]string{accID: expChanged})
+		tcompare(t, p.header.Get("Urgency"), expUrgency)
+		tcompare(t, p.header.Get("TTL"), "86400")
+	}
+	states := func() pushStates {
+		t.Helper()
+		var ps pushStates
+		err := acc.DB.Read(ctxbg, func(tx *bstore.Tx) error {
+			ps = xpushStates(tx)
+			return nil
+		})
+		tcheckf(t, err, "read states")
+		return ps
+	}
+
+	id1 := subscribe(`["Email", "EmailDelivery"]`)
+	recv.expectNone() // Verifying doesn't cause a push.
+
+	// New message: Email and EmailDelivery change, high urgency.
+	m := tdeliver(t, acc, "Inbox", store.Flags{})
+	ps := states()
+	expectStateChange(map[string]string{"Email": ps["Email"], "EmailDelivery": ps["EmailDelivery"]}, "high")
+	recv.expectNone()
+
+	// Flag change: only Email.
+	testXOps.MessageFlagsAdd(ctxbg, pkglog, acc, []int64{m.ID}, []string{`\Seen`})
+	ps = states()
+	expectStateChange(map[string]string{"Email": ps["Email"]}, "normal")
+
+	// Subscription without EmailDelivery, as many clients do, still gets new messages
+	// with high urgency.
+	idEmail := subscribe(`["Email", "Mailbox"]`)
+	tdeliver(t, acc, "Inbox", store.Flags{})
+	ps = states()
+	expectStateChange(map[string]string{"Email": ps["Email"], "EmailDelivery": ps["EmailDelivery"]}, "high")
+	expectStateChange(map[string]string{"Email": ps["Email"], "Mailbox": ps["Mailbox"]}, "high")
+	recv.expectNone()
+	testXOps.MessageFlagsClear(ctxbg, pkglog, acc, []int64{m.ID}, []string{`\Seen`})
+	ps = states()
+	expectStateChange(map[string]string{"Email": ps["Email"]}, "normal")
+	expectStateChange(map[string]string{"Email": ps["Email"], "Mailbox": ps["Mailbox"]}, "normal")
+	// Messages clients typically don't notify about are normal urgency: drafts,
+	// messages in Junk/Sent/Drafts/Trash, and messages already read, e.g. a copy of a
+	// sent message.
+	for _, x := range []struct {
+		mailbox string
+		flags   store.Flags
+	}{
+		{"Drafts", store.Flags{Draft: true}},
+		{"Inbox", store.Flags{Draft: true}},
+		{"Junk", store.Flags{}},
+		{"Sent", store.Flags{}},
+		{"Inbox", store.Flags{Seen: true}},
+	} {
+		tdeliver(t, acc, x.mailbox, x.flags)
+		ps = states()
+		expectStateChange(map[string]string{"Email": ps["Email"], "EmailDelivery": ps["EmailDelivery"]}, "normal")
+		expectStateChange(map[string]string{"Email": ps["Email"], "Mailbox": ps["Mailbox"]}, "normal")
+		recv.expectNone()
+	}
+	var dr map[string]any
+	tcall1(t, s, "PushSubscription/set", `{"destroy": ["`+idEmail+`"]}`, &dr)
+
+	// Second subscription, for all types. Both get pushes.
+	id2 := subscribe(`null`)
+	tdeliver(t, acc, "Inbox", store.Flags{})
+	ps = states()
+	// Sent in order of subscription id.
+	expectStateChange(map[string]string{"Email": ps["Email"], "EmailDelivery": ps["EmailDelivery"]}, "high")
+	expectStateChange(map[string]string(ps), "high")
+	recv.expectNone()
+
+	// Push service says subscription 1 is gone. It is removed.
+	recv.Lock()
+	recv.statuses = []int{http.StatusGone}
+	recv.Unlock()
+	tdeliver(t, acc, "Inbox", store.Flags{})
+	recv.expectPush() // For id1, gone.
+	recv.expectPush() // For id2.
+	var gr struct {
+		List     []map[string]any `json:"list"`
+		NotFound []string         `json:"notFound"`
+	}
+	tcall1(t, s, "PushSubscription/get", `{"ids": null, "properties": ["id"]}`, &gr)
+	tcompare(t, gr.List, []map[string]any{{"id": id2}})
+	_ = id1
+
+	// Rate limited: retried after backoff, with the latest state.
+	recv.Lock()
+	recv.statuses = []int{http.StatusTooManyRequests}
+	recv.Unlock()
+	tdeliver(t, acc, "Inbox", store.Flags{})
+	recv.expectPush() // 429.
+	ps = states()
+	p := recv.expectPush() // Retry after backoff.
+	var sc jmap.StateChange
+	err = json.Unmarshal(p.body, &sc)
+	tcheckf(t, err, "parse state change")
+	tcompare(t, sc.Changed[accID]["EmailDelivery"], ps["EmailDelivery"])
+	recv.expectNone()
+
+	// Password change revokes subscriptions.
+	err = acc.SetPassword(pkglog, "newpassword1234")
+	tcheckf(t, err, "set password")
+	tdeliver(t, acc, "Inbox", store.Flags{})
+	recv.expectNone()
+	err = acc.DB.Read(ctxbg, func(tx *bstore.Tx) error {
+		n, err := bstore.QueryTx[store.PushSubscription](tx).Count()
+		tcompare(t, n, 0)
+		return err
+	})
+	tcheckf(t, err, "count subscriptions")
 }

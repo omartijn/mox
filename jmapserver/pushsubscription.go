@@ -501,10 +501,3 @@ func sendPushVerification(log mlog.Log, sub store.PushSubscription) {
 		log.Debug("push verification not delivered", slog.Int64("pushsubscription", sub.ID), slog.Any("result", result))
 	}
 }
-
-// pushSubscriptionsChanged is called when push subscriptions of an account are
-// created or changed, so pushes can start.
-//
-// todo: start pusher for account.
-func pushSubscriptionsChanged(accName string) {
-}

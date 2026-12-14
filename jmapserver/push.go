@@ -187,7 +187,7 @@ func sendPush(ctx context.Context, log mlog.Log, sub store.PushSubscription, pay
 		}
 	}
 
-	log.Debug("push message sent", slog.Int("status", resp.StatusCode), slog.Duration("duration", time.Since(start)))
+	log.Debug("push message sent", slog.Int("status", resp.StatusCode), slog.String("urgency", urgency), slog.Duration("duration", time.Since(start)))
 	switch {
 	case resp.StatusCode/100 == 2:
 		metricPush.WithLabelValues("ok").Inc()

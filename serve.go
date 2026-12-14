@@ -9,6 +9,7 @@ import (
 	"github.com/mjl-/mox/dns"
 	"github.com/mjl-/mox/http"
 	"github.com/mjl-/mox/imapserver"
+	"github.com/mjl-/mox/jmapserver"
 	"github.com/mjl-/mox/mlog"
 	"github.com/mjl-/mox/mox-"
 	"github.com/mjl-/mox/mtastsdb"
@@ -103,6 +104,7 @@ func start(mtastsdbRefresher, sendDMARCReports, sendTLSReports, skipForkExec boo
 	smtpserver.Serve()
 	imapserver.Serve()
 	http.Serve()
+	jmapserver.StartPushers()
 
 	go func() {
 		store.Switchboard()

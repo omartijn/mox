@@ -126,15 +126,15 @@ func TestAPI(t *testing.T) {
 	testProblem("application/json", []byte(large), jmap.ProblemLimit, "maxSizeRequest")
 
 	for range maxConcurrentRequests {
-		if !apiAcquire("mjl") {
+		if !apiLimiter.acquire("mjl") {
 			t.Fatalf("acquire failed")
 		}
 	}
 	testProblem("application/json", []byte(`{`+core+`, "methodCalls": []}`), jmap.ProblemLimit, "maxConcurrentRequests")
 	for range maxConcurrentRequests {
-		apiRelease("mjl")
+		apiLimiter.release("mjl")
 	}
-	tcompare(t, len(apiConcurrency.count), 0)
+	tcompare(t, len(apiLimiter.count), 0)
 
 	// Maximum number of calls is fine, and unknown fields in request are ignored.
 	r := call(`{` + core + `, "methodCalls": [` + strings.TrimSuffix(manyCalls, ",") + `], "unknown": true}`)

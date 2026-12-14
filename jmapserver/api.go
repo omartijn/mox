@@ -14,7 +14,6 @@ import (
 	"runtime/debug"
 	"slices"
 	"strings"
-	"sync"
 	"unicode/utf8"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -72,33 +71,8 @@ var capabilities = map[string]bool{
 	jmap.CapabilityMail: true,
 }
 
-// apiConcurrency tracks the number of API requests in progress per account, for
-// enforcing maxConcurrentRequests.
-var apiConcurrency = struct {
-	sync.Mutex
-	count map[string]int // By account name.
-}{count: map[string]int{}}
-
-// apiAcquire registers an API request in progress for the account, returning
-// false if the limit has been reached.
-func apiAcquire(accName string) bool {
-	apiConcurrency.Lock()
-	defer apiConcurrency.Unlock()
-	if apiConcurrency.count[accName] >= maxConcurrentRequests {
-		return false
-	}
-	apiConcurrency.count[accName]++
-	return true
-}
-
-func apiRelease(accName string) {
-	apiConcurrency.Lock()
-	defer apiConcurrency.Unlock()
-	apiConcurrency.count[accName]--
-	if apiConcurrency.count[accName] <= 0 {
-		delete(apiConcurrency.count, accName)
-	}
-}
+// apiLimiter limits the number of API requests in progress per account.
+var apiLimiter = newConcurrencyLimiter(maxConcurrentRequests)
 
 // apiRequest holds the state while processing the method calls of an API request.
 type apiRequest struct {
@@ -143,11 +117,11 @@ func (s server) serveAPI(log mlog.Log, w http.ResponseWriter, r *http.Request, a
 		writeProblem(log, w, jmap.ProblemDetails{Type: typ, Status: status, Limit: limit, Detail: fmt.Sprintf(format, args...)})
 	}
 
-	if !apiAcquire(acc.Name) {
+	if !apiLimiter.acquire(acc.Name) {
 		problem(jmap.ProblemLimit, http.StatusBadRequest, "maxConcurrentRequests", "too many concurrent requests, max %d", maxConcurrentRequests)
 		return
 	}
-	defer apiRelease(acc.Name)
+	defer apiLimiter.release(acc.Name)
 
 	// Request must be JSON. ../rfc/8620:860
 	ct, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))

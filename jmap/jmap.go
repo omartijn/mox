@@ -207,6 +207,9 @@ const (
 	// For /changes. ../rfc/8620:1826
 	ErrorCannotCalculateChanges = "cannotCalculateChanges"
 
+	// For /set. ../rfc/8620:2173
+	ErrorStateMismatch = "stateMismatch"
+
 	// For /query. ../rfc/8620:2619
 	ErrorAnchorNotFound    = "anchorNotFound"
 	ErrorUnsupportedSort   = "unsupportedSort"
@@ -318,3 +321,54 @@ type QueryResponse struct {
 	Total               *int64   `json:"total,omitempty"`
 	Limit               *int64   `json:"limit,omitempty"`
 }
+
+// SetRequest is the request for a /set method. Objects to create and patches
+// are type-specific. ../rfc/8620:1864
+type SetRequest struct {
+	AccountID string                                `json:"accountId"`
+	IfInState *string                               `json:"ifInState"`
+	Create    map[string]json.RawMessage            `json:"create"`
+	Update    map[string]map[string]json.RawMessage `json:"update"`
+	Destroy   []string                              `json:"destroy"`
+}
+
+// SetResponse is the response for a /set method. Nil maps and slices are sent as
+// null, as required. ../rfc/8620:2009
+type SetResponse struct {
+	AccountID    string              `json:"accountId"`
+	OldState     *string             `json:"oldState"`
+	NewState     string              `json:"newState"`
+	Created      map[string]any      `json:"created"`
+	Updated      map[string]any      `json:"updated"`
+	Destroyed    []string            `json:"destroyed"`
+	NotCreated   map[string]SetError `json:"notCreated"`
+	NotUpdated   map[string]SetError `json:"notUpdated"`
+	NotDestroyed map[string]SetError `json:"notDestroyed"`
+}
+
+// SetError is an error for a single create, update or destroy in a /set
+// method. ../rfc/8620:2084
+type SetError struct {
+	Type        string   `json:"type"` // One of the SetError* constants.
+	Description string   `json:"description,omitempty"`
+	Properties  []string `json:"properties,omitempty"` // For SetErrorInvalidProperties.
+	NotFound    []string `json:"notFound,omitempty"`   // For SetErrorBlobNotFound.
+}
+
+// SetError types. ../rfc/8620:2096
+const (
+	SetErrorForbidden         = "forbidden"
+	SetErrorOverQuota         = "overQuota"
+	SetErrorTooLarge          = "tooLarge"
+	SetErrorRateLimit         = "rateLimit"
+	SetErrorNotFound          = "notFound"
+	SetErrorInvalidPatch      = "invalidPatch"
+	SetErrorWillDestroy       = "willDestroy"
+	SetErrorInvalidProperties = "invalidProperties"
+	SetErrorSingleton         = "singleton"
+
+	// For Email/set. ../rfc/8621:2932
+	SetErrorBlobNotFound     = "blobNotFound"
+	SetErrorTooManyKeywords  = "tooManyKeywords"
+	SetErrorTooManyMailboxes = "tooManyMailboxes"
+)

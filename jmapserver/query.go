@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -582,70 +583,84 @@ func methodEmailQuery(ar *apiRequest, args json.RawMessage) any {
 		xmethodErrorf(jmap.ErrorInvalidArguments, "limit must be >= 0")
 	}
 
+	resp := jmap.QueryResponse{AccountID: ar.accountID, IDs: []string{}}
+	var results []queryResult
+	ar.xdbread(func(tx *bstore.Tx) {
+		resp.QueryState = formatState(xemailState(tx))
+		results = ar.xqueryEmails(tx, filter, req.Sort, req.CollapseThreads)
+	})
+
+	ids := make([]int64, len(results))
+	for i, r := range results {
+		ids[i] = r.id
+	}
+	xqueryWindow(req.QueryRequest, ids, prefixEmail, &resp)
+	return resp
+}
+
+// xqueryEmails returns the sorted results of an email query, with threads
+// collapsed if requested.
+func (ar *apiRequest) xqueryEmails(tx *bstore.Tx, filter *emailFilter, sort []jmap.Comparator, collapseThreads bool) []queryResult {
 	// Keywords for which we need per-thread counts.
 	threadKeywords := map[string]bool{}
 	filter.threadKeywords(threadKeywords)
-	for _, c := range req.Sort {
+	for _, c := range sort {
 		switch c.Property {
 		case "allInThreadHaveKeyword", "someInThreadHaveKeyword":
 			threadKeywords[strings.ToLower(c.Keyword)] = true
 		}
 	}
 
-	resp := jmap.QueryResponse{AccountID: ar.accountID, IDs: []string{}}
 	var results []queryResult
-	ar.xdbread(func(tx *bstore.Tx) {
-		resp.QueryState = formatState(xemailState(tx))
 
-		visible := func() *bstore.Query[store.Message] {
-			q := bstore.QueryTx[store.Message](tx)
-			q.FilterEqual("Expunged", false)
-			q.FilterEqual("Deleted", false)
-			return q
-		}
+	visible := func() *bstore.Query[store.Message] {
+		q := bstore.QueryTx[store.Message](tx)
+		q.FilterEqual("Expunged", false)
+		q.FilterEqual("Deleted", false)
+		return q
+	}
 
-		var threads map[int64]*threadInfo
-		if len(threadKeywords) > 0 {
-			threads = map[int64]*threadInfo{}
-			err := visible().ForEach(func(m store.Message) error {
-				ti := threads[m.ThreadID]
-				if ti == nil {
-					ti = &threadInfo{keywords: map[string]int{}}
-					threads[m.ThreadID] = ti
-				}
-				ti.count++
-				for kw := range emailKeywords(m) {
-					if threadKeywords[kw] {
-						ti.keywords[kw]++
-					}
-				}
-				return nil
-			})
-			if err != nil {
-				panic(fmt.Errorf("gathering thread keywords: %v", err))
+	var threads map[int64]*threadInfo
+	if len(threadKeywords) > 0 {
+		threads = map[int64]*threadInfo{}
+		err := visible().ForEach(func(m store.Message) error {
+			ti := threads[m.ThreadID]
+			if ti == nil {
+				ti = &threadInfo{keywords: map[string]int{}}
+				threads[m.ThreadID] = ti
 			}
-		}
-
-		q := visible()
-		// Common case: listing a mailbox, use the index.
-		if filter != nil && filter.Cond != nil && filter.Cond.InMailbox != nil {
-			q.FilterEqual("MailboxID", filter.Cond.inMailboxID)
-		}
-		err := q.ForEach(func(m store.Message) error {
-			qm := &queryMsg{ar: ar, m: m, threads: threads}
-			defer qm.close()
-			if filter.xmatch(qm) {
-				results = append(results, queryResult{m.ID, m.ThreadID, qm.sortKeys(req.Sort)})
+			ti.count++
+			for kw := range emailKeywords(m) {
+				if threadKeywords[kw] {
+					ti.keywords[kw]++
+				}
 			}
 			return nil
 		})
 		if err != nil {
-			panic(fmt.Errorf("querying messages: %v", err))
+			panic(fmt.Errorf("gathering thread keywords: %v", err))
 		}
+	}
+
+	q := visible()
+	// Common case: listing a mailbox, use the index.
+	if filter != nil && filter.Cond != nil && filter.Cond.InMailbox != nil {
+		q.FilterEqual("MailboxID", filter.Cond.inMailboxID)
+	}
+	err := q.ForEach(func(m store.Message) error {
+		qm := &queryMsg{ar: ar, m: m, threads: threads}
+		defer qm.close()
+		if filter.xmatch(qm) {
+			results = append(results, queryResult{m.ID, m.ThreadID, qm.sortKeys(sort)})
+		}
+		return nil
 	})
+	if err != nil {
+		panic(fmt.Errorf("querying messages: %v", err))
+	}
 
 	slices.SortFunc(results, func(a, b queryResult) int {
-		for i, c := range req.Sort {
+		for i, c := range sort {
 			ka, kb := a.keys[i], b.keys[i]
 			r := strings.Compare(ka.s, kb.s)
 			if r == 0 && ka.n != kb.n {
@@ -670,7 +685,7 @@ func methodEmailQuery(ar *apiRequest, args json.RawMessage) any {
 		return 0
 	})
 
-	if req.CollapseThreads {
+	if collapseThreads {
 		// ../rfc/8621:2785
 		seen := map[int64]bool{}
 		results = slices.DeleteFunc(results, func(r queryResult) bool {
@@ -682,12 +697,7 @@ func methodEmailQuery(ar *apiRequest, args json.RawMessage) any {
 		})
 	}
 
-	ids := make([]int64, len(results))
-	for i, r := range results {
-		ids[i] = r.id
-	}
-	xqueryWindow(req.QueryRequest, ids, prefixEmail, &resp)
-	return resp
+	return results
 }
 
 // xqueryWindow sets the total, position, limit and ids in resp, for the ids of
@@ -727,9 +737,15 @@ func xqueryWindow(req jmap.QueryRequest, ids []int64, prefix string, resp *jmap.
 	}
 }
 
-// methodEmailQueryChanges implements Email/queryChanges. We don't keep the
-// information needed to calculate changes to queries, so clients will have to
-// query again. ../rfc/8621:2807
+// methodEmailQueryChanges implements Email/queryChanges. We don't keep old query
+// results. Instead, we return all messages changed since the old state as
+// removed, and those in the current results as added at their index. Changes to a
+// message can change the results for other messages in its thread (with
+// collapseThreads or thread keyword conditions), so all messages in threads with
+// a change are included. Returning ids in removed that weren't in the old
+// results is allowed. Messages created after the old state can't have been in
+// the old results. Moved messages keep their CreateSeq. ../rfc/8620:2675
+// ../rfc/8621:2807
 func methodEmailQueryChanges(ar *apiRequest, args json.RawMessage) any {
 	var req struct {
 		jmap.QueryChangesRequest
@@ -737,8 +753,99 @@ func methodEmailQueryChanges(ar *apiRequest, args json.RawMessage) any {
 	}
 	xparseArgs(args, &req)
 	ar.xcheckAccount(req.AccountID)
-	xparseEmailFilter(req.Filter, 0)
+	filter := xparseEmailFilter(req.Filter, 0)
 	xcheckEmailSort(req.Sort)
-	xmethodErrorf(jmap.ErrorCannotCalculateChanges, "changes to queries are not tracked, query again")
-	return nil
+	since, ok := parseState(req.SinceQueryState)
+	if !ok {
+		xmethodErrorf(jmap.ErrorCannotCalculateChanges, "invalid query state")
+	}
+	if req.MaxChanges != nil && *req.MaxChanges < 0 {
+		xmethodErrorf(jmap.ErrorInvalidArguments, "maxChanges must be >= 0")
+	}
+
+	resp := jmap.QueryChangesResponse{
+		AccountID:     ar.accountID,
+		OldQueryState: req.SinceQueryState,
+		Removed:       []string{},
+		Added:         []jmap.AddedItem{},
+	}
+	ar.xdbread(func(tx *bstore.Tx) {
+		current := xemailState(tx)
+		resp.NewQueryState = formatState(current)
+		// We cannot go back to before expunged records were removed. ../rfc/8620:2761
+		highestDeleted, err := ar.acc.HighestDeletedModSeq(tx)
+		if err != nil {
+			panic(fmt.Errorf("get highest deleted modseq: %v", err))
+		}
+		if since < highestDeleted || since > current {
+			xmethodErrorf(jmap.ErrorCannotCalculateChanges, "query state too old or unknown")
+		}
+
+		// Messages changed since the old state, and the threads they are in.
+		changed := map[int64]bool{}
+		threads := map[int64]bool{}
+		q := bstore.QueryTx[store.Message](tx)
+		q.FilterGreater("ModSeq", since)
+		err = q.ForEach(func(m store.Message) error {
+			changed[m.ID] = true
+			if m.ThreadID != 0 {
+				threads[m.ThreadID] = true
+			}
+			return nil
+		})
+		if err != nil {
+			panic(fmt.Errorf("listing changed messages: %v", err))
+		}
+		// Messages in affected threads.
+		existed := map[int64]bool{} // Changed or in affected thread, and existed at old state.
+		for threadID := range threads {
+			q := bstore.QueryTx[store.Message](tx)
+			q.FilterNonzero(store.Message{ThreadID: threadID})
+			err := q.ForEach(func(m store.Message) error {
+				changed[m.ID] = true
+				if m.CreateSeq <= since {
+					existed[m.ID] = true
+				}
+				return nil
+			})
+			if err != nil {
+				panic(fmt.Errorf("listing messages in thread: %v", err))
+			}
+		}
+		// Changed messages without thread, e.g. erased.
+		for id := range changed {
+			if existed[id] {
+				continue
+			}
+			m := store.Message{ID: id}
+			if err := tx.Get(&m); err != nil {
+				panic(fmt.Errorf("get message: %v", err))
+			}
+			if m.CreateSeq <= since {
+				existed[id] = true
+			}
+		}
+
+		for _, id := range slices.Sorted(maps.Keys(existed)) {
+			resp.Removed = append(resp.Removed, formatID(prefixEmail, id))
+		}
+		if len(changed) == 0 && !req.CalculateTotal {
+			return
+		}
+		results := ar.xqueryEmails(tx, filter, req.Sort, req.CollapseThreads)
+		for i, r := range results {
+			if changed[r.id] {
+				resp.Added = append(resp.Added, jmap.AddedItem{ID: formatID(prefixEmail, r.id), Index: int64(i)})
+			}
+		}
+		if req.CalculateTotal {
+			total := int64(len(results))
+			resp.Total = &total
+		}
+		// ../rfc/8620:2739
+		if req.MaxChanges != nil && int64(len(resp.Removed)+len(resp.Added)) > *req.MaxChanges {
+			xmethodErrorf(jmap.ErrorTooManyChanges, "more than %d changes", *req.MaxChanges)
+		}
+	})
+	return resp
 }

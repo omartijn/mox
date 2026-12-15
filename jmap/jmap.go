@@ -219,6 +219,7 @@ const (
 
 	// For /changes. ../rfc/8620:1826
 	ErrorCannotCalculateChanges = "cannotCalculateChanges"
+	ErrorTooManyChanges         = "tooManyChanges" // ../rfc/8620:2739
 
 	// For /set. ../rfc/8620:2173
 	ErrorStateMismatch = "stateMismatch"
@@ -345,6 +346,23 @@ type QueryChangesRequest struct {
 	MaxChanges      *int64          `json:"maxChanges"`
 	UpToID          *string         `json:"upToId"`
 	CalculateTotal  bool            `json:"calculateTotal"`
+}
+
+// QueryChangesResponse is the response for a /queryChanges method.
+// ../rfc/8620:2657
+type QueryChangesResponse struct {
+	AccountID     string      `json:"accountId"`
+	OldQueryState string      `json:"oldQueryState"`
+	NewQueryState string      `json:"newQueryState"`
+	Total         *int64      `json:"total,omitempty"`
+	Removed       []string    `json:"removed"`
+	Added         []AddedItem `json:"added"` // Sorted by index.
+}
+
+// AddedItem is an id added to query results, at an index. ../rfc/8620:2706
+type AddedItem struct {
+	ID    string `json:"id"`
+	Index int64  `json:"index"`
 }
 
 // SetRequest is the request for a /set method. Objects to create and patches

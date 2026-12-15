@@ -166,14 +166,13 @@ func methodEmailSubmissionQueryChanges(ar *apiRequest, args json.RawMessage) any
 	if req.SinceQueryState != submissionState {
 		xmethodErrorf(jmap.ErrorCannotCalculateChanges, "unknown query state")
 	}
-	resp := struct {
-		AccountID     string   `json:"accountId"`
-		OldQueryState string   `json:"oldQueryState"`
-		NewQueryState string   `json:"newQueryState"`
-		Total         *int64   `json:"total,omitempty"`
-		Removed       []string `json:"removed"`
-		Added         []string `json:"added"`
-	}{ar.accountID, submissionState, submissionState, nil, []string{}, []string{}}
+	resp := jmap.QueryChangesResponse{
+		AccountID:     ar.accountID,
+		OldQueryState: submissionState,
+		NewQueryState: submissionState,
+		Removed:       []string{},
+		Added:         []jmap.AddedItem{},
+	}
 	if req.CalculateTotal {
 		var total int64
 		resp.Total = &total

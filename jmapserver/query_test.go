@@ -196,5 +196,4 @@ pdf
 	tcallErr(t, s, "Email/query", `{"accountId": "`+accID+`", "filter": {"header": []}}`, jmap.ErrorInvalidArguments)
 	deep := strings.Repeat(`{"operator": "NOT", "conditions": [`, maxFilterDepth+2) + `{}` + strings.Repeat(`]}`, maxFilterDepth+2)
 	tcallErr(t, s, "Email/query", `{"accountId": "`+accID+`", "filter": `+deep+`}`, jmap.ErrorUnsupportedFilter)
-	tcallErr(t, s, "Email/queryChanges", `{"accountId": "`+accID+`", "sinceQueryState": "1"}`, jmap.ErrorCannotCalculateChanges)
 }

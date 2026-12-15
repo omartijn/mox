@@ -20,6 +20,7 @@ import (
 
 	"github.com/mjl-/mox/jmap"
 	"github.com/mjl-/mox/mlog"
+	"github.com/mjl-/mox/mox-"
 	"github.com/mjl-/mox/store"
 )
 
@@ -379,7 +380,7 @@ func methodPushSubscriptionSet(ar *apiRequest, args json.RawMessage) any {
 	}
 
 	for _, sub := range verify {
-		go sendPushVerification(ar.log, sub)
+		go sendPushVerification(ar.log, ar.acc.Name, sub)
 	}
 	if len(verify) > 0 || len(updated) > 0 {
 		pushSubscriptionsChanged(ar.acc.Name)
@@ -478,8 +479,18 @@ type pushVerification struct {
 	VerificationCode   string `json:"verificationCode"`
 }
 
-// sendPushVerification sends the verification code to the subscription URL.
-func sendPushVerification(log mlog.Log, sub store.PushSubscription) {
+// Delays between attempts to deliver a push verification. Push services may
+// reject messages for a new subscription until the device has connected to it,
+// e.g. ntfy with "507 Insufficient Storage" for UnifiedPush topics without
+// active subscriber, so we retry for a while. Only for temporary failures (5xx,
+// 429, network errors): The server must not make further requests to the URL
+// before the subscription is verified, and must not retry a rejected
+// verification. ../rfc/8620:3788 ../rfc/9749:166 Variable for tests.
+var pushVerificationDelays = []time.Duration{0, 5 * time.Second, 15 * time.Second, 30 * time.Second, time.Minute, 2 * time.Minute, 5 * time.Minute}
+
+// sendPushVerification sends the verification code to the subscription URL,
+// retrying on failure until the subscription is verified, removed or replaced.
+func sendPushVerification(log mlog.Log, accName string, sub store.PushSubscription) {
 	defer func() {
 		x := recover()
 		if x != nil {
@@ -487,15 +498,71 @@ func sendPushVerification(log mlog.Log, sub store.PushSubscription) {
 		}
 	}()
 
+	// Note: sendPush adds the pushsubscription attribute to its log lines itself.
+	subAttr := slog.Int64("pushsubscription", sub.ID)
+
 	payload, err := json.Marshal(pushVerification{"PushVerification", formatID(prefixPushSubscription, sub.ID), sub.VerificationCode})
 	if err != nil {
-		log.Errorx("marshal push verification", err)
+		log.Errorx("marshal push verification", err, subAttr)
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	defer cancel()
-	result, _ := sendPush(ctx, log, sub, payload, 24*time.Hour, "normal")
-	if result != pushOK {
-		log.Debug("push verification not delivered", slog.Int64("pushsubscription", sub.ID), slog.Any("result", result))
+
+	var shutdown <-chan struct{}
+	if mox.Shutdown != nil {
+		shutdown = mox.Shutdown.Done()
 	}
+
+	for i, delay := range pushVerificationDelays {
+		if delay > 0 {
+			select {
+			case <-time.After(delay):
+			case <-shutdown:
+				return
+			}
+			if !pushVerificationPending(log, accName, sub) {
+				return
+			}
+		}
+
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		result, retryAfter := sendPush(ctx, log, sub, payload, 24*time.Hour, "normal")
+		cancel()
+		switch result {
+		case pushOK:
+			return
+		case pushGone, pushRejected:
+			log.Debug("push verification rejected by push service, not retrying", subAttr, slog.Any("result", result))
+			return
+		}
+		log.Debug("push verification not delivered", subAttr, slog.Any("result", result), slog.Int("attempt", i+1))
+		if retryAfter > 0 && i+1 < len(pushVerificationDelays) && retryAfter > pushVerificationDelays[i+1] {
+			// Don't retry before the push service asks. We may skip the remaining attempts.
+			select {
+			case <-time.After(retryAfter - pushVerificationDelays[i+1]):
+			case <-shutdown:
+				return
+			}
+		}
+	}
+	log.Info("push verification could not be delivered, giving up", subAttr)
+}
+
+// pushVerificationPending returns whether the subscription still exists with the
+// same verification code and has not been verified yet.
+func pushVerificationPending(log mlog.Log, accName string, sub store.PushSubscription) bool {
+	acc, err := store.OpenAccount(log, accName, false)
+	if err != nil {
+		log.Errorx("opening account for push verification", err)
+		return false
+	}
+	defer func() {
+		err := acc.Close()
+		log.Check(err, "closing account")
+	}()
+	cur := store.PushSubscription{ID: sub.ID}
+	err = acc.DB.Get(context.Background(), &cur)
+	if err != nil {
+		return false
+	}
+	return !cur.Verified && cur.VerificationCode == sub.VerificationCode
 }

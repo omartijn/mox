@@ -160,6 +160,12 @@ func TestPushSubscription(t *testing.T) {
 	recv := newTestPushReceiver(t)
 	defer recv.close()
 
+	origDelays := pushVerificationDelays
+	pushVerificationDelays = []time.Duration{0, 10 * time.Millisecond}
+	defer func() {
+		pushVerificationDelays = origDelays
+	}()
+
 	type setResp struct {
 		Created      map[string]map[string]any `json:"created"`
 		Updated      map[string]any            `json:"updated"`
@@ -184,6 +190,12 @@ func TestPushSubscription(t *testing.T) {
 		return gr.List
 	}
 
+	// Like ntfy, the push service rejects the first verification push because the
+	// device hasn't connected to the subscription yet. We retry.
+	recv.Lock()
+	recv.statuses = []int{http.StatusInsufficientStorage}
+	recv.Unlock()
+
 	now := time.Now()
 	r := set(`"create": {"c1": {"deviceClientId": "phone1", "url": "` + recv.server.URL + `/push/abc", "keys": ` + recv.keys() + `, "types": ["Email", "EmailDelivery"]}}`)
 	tcompare(t, r.NotCreated, map[string]jmap.SetError(nil))
@@ -196,7 +208,8 @@ func TestPushSubscription(t *testing.T) {
 		t.Fatalf("unexpected expires %v", expires)
 	}
 
-	// Verification push, encrypted.
+	// Verification push, encrypted. First attempt rejected, second accepted.
+	recv.expectPush()
 	p := recv.expectPush()
 	tcompare(t, p.header.Get("Content-Encoding"), "aes128gcm")
 	tcompare(t, p.header.Get("TTL") != "", true)
@@ -281,6 +294,16 @@ func TestPushSubscription(t *testing.T) {
 	tcompare(t, r.NotUpdated[id].Type, jmap.SetErrorWillDestroy)
 	tcompare(t, len(get(`"ids": null`)), maxPushSubscriptions-1)
 
+	// A rejected verification, e.g. 403 for a bad VAPID token, is not retried.
+	recv.Lock()
+	recv.statuses = []int{http.StatusForbidden}
+	recv.Unlock()
+	r = set(`"create": {"c": {"deviceClientId": "d", ` + url + `}}`)
+	tcompare(t, r.NotCreated, map[string]jmap.SetError(nil))
+	recv.expectPush()
+	recv.expectNone()
+	set(`"destroy": ["` + r.Created["c"]["id"].(string) + `"]`)
+
 	// Rate limit on creations.
 	for _, sub := range get(`"ids": null`) {
 		set(`"destroy": ["` + sub["id"].(string) + `"]`)
@@ -296,7 +319,7 @@ func TestPushSubscription(t *testing.T) {
 		set(`"destroy": ["` + r.Created["c"]["id"].(string) + `"]`)
 		n++
 	}
-	tcompare(t, n+maxPushSubscriptions, maxPushSubscriptionCreates)
+	tcompare(t, n+maxPushSubscriptions+1, maxPushSubscriptionCreates)
 }
 
 func TestPublicIP(t *testing.T) {

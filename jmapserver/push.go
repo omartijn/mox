@@ -29,7 +29,7 @@ var pushAllowPrivateIPs = false
 var metricPush = promauto.NewCounterVec(
 	prometheus.CounterOpts{
 		Name: "mox_jmap_push_total",
-		Help: "JMAP push messages sent to push services, by result: ok, gone, ratelimited, error.",
+		Help: "JMAP push messages sent to push services, by result: ok, gone, ratelimited, rejected, error.",
 	},
 	[]string{"result"},
 )
@@ -130,8 +130,25 @@ const (
 	pushOK          pushResult = iota
 	pushGone                   // Subscription is gone at push service, remove it.
 	pushRateLimited            // Push service asks us to slow down.
+	pushRejected               // Push service rejected the message, e.g. 403 for a bad VAPID token. Retrying won't help.
 	pushFailed                 // Temporary or unknown failure.
 )
+
+func (r pushResult) String() string {
+	switch r {
+	case pushOK:
+		return "ok"
+	case pushGone:
+		return "gone"
+	case pushRateLimited:
+		return "ratelimited"
+	case pushRejected:
+		return "rejected"
+	case pushFailed:
+		return "failed"
+	}
+	return fmt.Sprintf("pushResult(%d)", int(r))
+}
 
 // sendPush sends a push message to the URL of the subscription, encrypted if the
 // subscription has keys. TTL is how long the push service should keep the
@@ -200,6 +217,9 @@ func sendPush(ctx context.Context, log mlog.Log, sub store.PushSubscription, pay
 		// We must reduce the frequency of pushes. ../rfc/8620:3679
 		metricPush.WithLabelValues("ratelimited").Inc()
 		return pushRateLimited, retryAfter
+	case resp.StatusCode/100 == 4:
+		metricPush.WithLabelValues("rejected").Inc()
+		return pushRejected, 0
 	}
 	metricPush.WithLabelValues("error").Inc()
 	return pushFailed, retryAfter

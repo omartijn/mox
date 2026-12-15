@@ -786,15 +786,16 @@ func portServes(name string, l config.Listener) map[int]*serve {
 			path = ws.Path
 		}
 		srv := ensureServe(https, ws.Forwarded, false, port, kind+" at "+path, true)
-		handler := mox.SafeHeaders(http.StripPrefix(strings.TrimRight(path, "/"), jmapserver.NewServer(maxMsgSize, path, ws.Forwarded)))
+		handler := mox.SafeHeaders(jmapserver.CORS(http.StripPrefix(strings.TrimRight(path, "/"), jmapserver.NewServer(maxMsgSize, path, ws.Forwarded))))
 		srv.ServiceHandle("jmap", accountHostMatch, path, handler)
 		redirectToTrailingSlash(srv, accountHostMatch, "jmap", path)
 		if path != "/.well-known/jmap/" {
 			// Temporary redirect, so the method and credentials are kept. Clients must
 			// follow redirects. ../rfc/8620:830
-			wellknown := mox.SafeHeaders(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			// Web clients only follow the redirect if it has CORS headers too.
+			wellknown := mox.SafeHeaders(jmapserver.CORS(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				http.Redirect(w, r, path, http.StatusTemporaryRedirect)
-			}))
+			})))
 			srv.ServiceHandle("jmap", accountHostMatch, "/.well-known/jmap", wellknown)
 		}
 		if !https {

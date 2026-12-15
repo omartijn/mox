@@ -15,8 +15,6 @@
 // password.
 package jmapserver
 
-// todo: cors headers, for web-based clients.
-
 import (
 	"context"
 	"crypto/sha256"

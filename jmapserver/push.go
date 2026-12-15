@@ -185,6 +185,16 @@ func sendPush(ctx context.Context, log mlog.Log, sub store.PushSubscription, pay
 		req.Header.Set("Urgency", urgency)
 	}
 	req.Header.Set("User-Agent", "mox")
+	// Authenticate with VAPID, required by some push services. We advertise our key
+	// in the session, so we must use it for all push messages. ../rfc/9749:109
+	if key, pub := vapidKey(log); key != nil {
+		auth, err := vapidAuthorization(key, pub, sub.URL, time.Now())
+		if err != nil {
+			log.Errorx("making vapid authorization", err)
+			return pushFailed, 0
+		}
+		req.Header.Set("Authorization", auth)
+	}
 
 	start := time.Now()
 	resp, err := pushClient.Do(req)

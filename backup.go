@@ -679,6 +679,7 @@ func xbackupctl(ctx context.Context, xctl *ctl) {
 			// Already handled.
 			return nil
 		case "lastknownversion": // Optional file, not yet handled.
+		case filepath.FromSlash("jmap/vapid.pem"): // Key for authenticating JMAP push messages.
 		default:
 			xwarnx("backing up unrecognized file", nil, slog.String("path", p))
 		}

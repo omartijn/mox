@@ -212,6 +212,8 @@ func TestPushSubscription(t *testing.T) {
 	recv.expectPush()
 	p := recv.expectPush()
 	tcompare(t, p.header.Get("Content-Encoding"), "aes128gcm")
+	// Authenticated with the VAPID key from the session. ../rfc/9749:109
+	checkVAPID(t, p.header.Get("Authorization"), recv.server.URL+"/push/abc", testVAPIDPublicKey(t))
 	tcompare(t, p.header.Get("TTL") != "", true)
 	var pv pushVerification
 	err = json.Unmarshal(p.body, &pv)

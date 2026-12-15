@@ -289,6 +289,13 @@ func (s server) session(r *http.Request, acc *store.Account, loginAddress string
 		EventSourceURL: base + "eventsource/?types={types}&closeafter={closeafter}&ping={ping}",
 	}
 
+	// Advertise our VAPID key, for push services that require it. ../rfc/9749:88
+	if _, pub := vapidKey(pkglog.WithContext(r.Context())); pub != nil {
+		session.Capabilities[jmap.CapabilityWebPushVAPID] = jmap.WebPushVAPIDCapabilities{
+			ApplicationServerKey: base64.RawURLEncoding.EncodeToString(pub),
+		}
+	}
+
 	// The state must change when any other field changes. We just hash the session
 	// without state. ../rfc/8620:702
 	buf, err := json.Marshal(session)

@@ -42,6 +42,7 @@ func testSetup(t *testing.T) (cleanup func()) {
 
 	mox.LimitersInit()
 	os.RemoveAll("../testdata/jmapserver/data")
+	resetVAPID()
 	mox.Context = ctxbg
 	mox.ConfigStaticPath = filepath.FromSlash("../testdata/jmapserver/mox.conf")
 	mox.MustLoadConfig(true, false)
@@ -139,7 +140,12 @@ func TestSession(t *testing.T) {
 	}
 	accID := "a6d6a6c" // hex of "mjl"
 	expSession := jmap.Session{
-		Capabilities: map[string]any{jmap.CapabilityCore: coreCaps, jmap.CapabilityMail: map[string]any{}, jmap.CapabilitySubmission: map[string]any{}},
+		Capabilities: map[string]any{
+			jmap.CapabilityCore:         coreCaps,
+			jmap.CapabilityMail:         map[string]any{},
+			jmap.CapabilitySubmission:   map[string]any{},
+			jmap.CapabilityWebPushVAPID: map[string]any{"applicationServerKey": testVAPIDPublicKey(t)},
+		},
 		Accounts: map[string]jmap.Account{
 			accID: {
 				Name:       "mjl@mox.example",

@@ -15,7 +15,20 @@ import (
 // field of requests.
 const (
 	CapabilityCore = "urn:ietf:params:jmap:core" // ../rfc/8620:511
+
+	// Only in the session, with a WebPushVAPIDCapabilities value. ../rfc/9749:88
+	CapabilityWebPushVAPID = "urn:ietf:params:jmap:webpush-vapid"
 )
+
+// WebPushVAPIDCapabilities is the value for CapabilityWebPushVAPID in the
+// session. ../rfc/9749:92
+type WebPushVAPIDCapabilities struct {
+	// Public key of the server for VAPID, RFC 8292. An uncompressed P-256 point,
+	// base64url-encoded. Clients pass it to the push service when getting a push
+	// URL, the push service only accepts messages for the URL signed with the
+	// corresponding private key.
+	ApplicationServerKey string `json:"applicationServerKey"`
+}
 
 // Session is the JMAP Session resource, returned for an authenticated GET
 // request on the session URL. It describes the capabilities of the server, the

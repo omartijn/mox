@@ -617,6 +617,11 @@ func PrepareStaticConfig(ctx context.Context, log mlog.Log, configFile string, c
 	}
 	c.HostnameDomain = hostname
 
+	// Same as queue.FutureReleaseIntervalMax.
+	if c.JMAPMaxDelayedSend < 0 || c.JMAPMaxDelayedSend > 60*24*time.Hour {
+		addErrorf("JMAPMaxDelayedSend must be between 0 and 60 days (1440h)")
+	}
+
 	if c.HostTLSRPT.Account != "" {
 		tlsrptLocalpart, err := smtp.ParseLocalpart(c.HostTLSRPT.Localpart)
 		if err != nil {

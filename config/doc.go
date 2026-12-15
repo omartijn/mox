@@ -819,6 +819,14 @@ See https://pkg.go.dev/github.com/mjl-/sconf for details.
 	# (optional)
 	QuotaMessageSize: 0
 
+	# Maximum delay JMAP clients can request when submitting a message for delivery,
+	# e.g. 30s or 1h. Email clients use a delay to offer "undo send": the message is
+	# held in the queue for the delay, and the client can cancel delivery until then.
+	# Delays are requested with the SMTP FUTURERELEASE parameters HOLDFOR or
+	# HOLDUNTIL. Maximum is 60 days (1440h). Default 0, which disables delayed
+	# sending, and with it undo send. (optional)
+	JMAPMaxDelayedSend: 0s
+
 # domains.conf
 
 	# NOTE: This config file is in 'sconf' format. Indent with tabs. Comments must be

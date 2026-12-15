@@ -842,6 +842,26 @@ type LoginSession struct {
 	csrfToken    CSRFToken
 }
 
+// EmailSubmission is a JMAP email submission: a message added to the queue for
+// delivery. The delivery status is read from the queue, and from the messages
+// retired from the queue. Submissions are removed some time after sending.
+type EmailSubmission struct {
+	ID         int64
+	Created    time.Time `bstore:"nonzero,default now"`
+	IdentityID string
+	MessageID  int64 // Message that was submitted. Can be removed since.
+	ThreadID   int64
+	Envelope   string    // JSON of the JMAP envelope, as given or as determined from the message.
+	SendAt     time.Time `bstore:"nonzero,index"` // When the message is released from the queue.
+
+	// Recipient addresses, and the IDs of their messages in the queue.
+	Recipients  []string
+	QueueMsgIDs []int64
+
+	// Delivery was canceled before the message was released from the queue.
+	Canceled bool
+}
+
 // PushSubscription is a JMAP push subscription, for sending push notifications
 // of changes to a URL of a push service, see RFC 8620 section 7.2.
 type PushSubscription struct {
@@ -982,6 +1002,7 @@ var DBTypes = []any{
 	Annotation{},
 	MessageErase{},
 	PushSubscription{},
+	EmailSubmission{},
 }
 
 // Account holds the information about a user, includings mailboxes, messages, imap subscriptions.

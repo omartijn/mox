@@ -270,10 +270,8 @@ func (s server) session(r *http.Request, acc *store.Account, loginAddress string
 						EmailQuerySortOptions:      emailQuerySortOptions,
 						MayCreateTopLevelMailbox:   true,
 					},
-					jmap.CapabilitySubmission: jmap.SubmissionCapabilities{
-						SubmissionExtensions: map[string][]string{},
-					},
-					jmap.CapabilityQuota: struct{}{},
+					jmap.CapabilitySubmission: submissionCapabilities(),
+					jmap.CapabilityQuota:      struct{}{},
 				},
 			},
 		},

@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -26,159 +27,30 @@ import (
 )
 
 // Email submissions add the message to the queue for delivery. Submissions are
-// not stored: they are destroyed right after creation, as allowed for basic
-// SMTP proxies. ../rfc/8621:4438 Changing the email after creating the
-// submission, e.g. moving it to the Sent mailbox, is done with
-// onSuccessUpdateEmail.
+// stored in the account, with their queue message ids. The delivery status is
+// read from the queue. Changing the email after creating the submission, e.g.
+// moving it to the Sent mailbox, is done with onSuccessUpdateEmail.
 //
-// todo: keep submissions for a while, with delivery status from the queue, and
-// support delayed sending with undo through the queue future release.
+// Delayed sending, with the SMTP FUTURERELEASE parameters, is only possible
+// when configured with JMAPMaxDelayedSend. Until the message is released from the
+// queue, the submission can be canceled, for "undo send".
 
 const prefixSubmission = "s"
 
-// Submissions are never visible, so the state never changes.
-const submissionState = "0"
+// submissionCapabilities returns the capabilities for the session. Delayed
+// sending is only announced when configured. The FUTURERELEASE extension only has
+// the maximum interval as argument, the maximum date-time would change the
+// session state all the time. ../rfc/8621:358 ../rfc/4865:120
+func submissionCapabilities() jmap.SubmissionCapabilities {
+	c := jmap.SubmissionCapabilities{SubmissionExtensions: map[string][]string{}}
+	if d := mox.Conf.Static.JMAPMaxDelayedSend; d > 0 {
+		c.MaxDelayedSend = int64(d / time.Second)
+		c.SubmissionExtensions["FUTURERELEASE"] = []string{fmt.Sprintf("%d", c.MaxDelayedSend)}
+	}
+	return c
+}
 
 var submissionProperties = []string{"id", "identityId", "emailId", "threadId", "envelope", "sendAt", "undoStatus", "deliveryStatus", "dsnBlobIds", "mdnBlobIds"}
-
-// ../rfc/8621:4446
-func methodEmailSubmissionGet(ar *apiRequest, args json.RawMessage) any {
-	var req jmap.GetRequest
-	xparseArgs(args, &req)
-	ar.xcheckAccount(req.AccountID)
-	xcheckProperties(req.Properties, submissionProperties)
-	resp := jmap.GetResponse[jmap.EmailSubmission]{
-		AccountID: ar.accountID,
-		State:     submissionState,
-		List:      []jmap.EmailSubmission{},
-		NotFound:  []string{},
-	}
-	if req.IDs != nil {
-		resp.NotFound = append(resp.NotFound, xgetIDs(req.IDs)...)
-	}
-	return resp
-}
-
-// ../rfc/8621:4451
-func methodEmailSubmissionChanges(ar *apiRequest, args json.RawMessage) any {
-	var req jmap.ChangesRequest
-	xparseArgs(args, &req)
-	ar.xcheckAccount(req.AccountID)
-	if req.MaxChanges != nil && *req.MaxChanges <= 0 {
-		xmethodErrorf(jmap.ErrorInvalidArguments, "maxChanges must be positive")
-	}
-	if req.SinceState != submissionState {
-		xmethodErrorf(jmap.ErrorCannotCalculateChanges, "unknown state")
-	}
-	return jmap.ChangesResponse{
-		AccountID: ar.accountID,
-		OldState:  submissionState,
-		NewState:  submissionState,
-		Created:   []string{},
-		Updated:   []string{},
-		Destroyed: []string{},
-	}
-}
-
-// xcheckSubmissionFilter checks a filter for EmailSubmission/query. ../rfc/8621:4461
-func xcheckSubmissionFilter(filter json.RawMessage, depth int) {
-	if filter == nil || string(filter) == "null" {
-		return
-	}
-	if depth > 10 {
-		xmethodErrorf(jmap.ErrorUnsupportedFilter, "filter nested too deeply")
-	}
-	var op struct {
-		Operator   *string           `json:"operator"`
-		Conditions []json.RawMessage `json:"conditions"`
-	}
-	if err := json.Unmarshal(filter, &op); err == nil && op.Operator != nil {
-		if !slices.Contains([]string{"AND", "OR", "NOT"}, *op.Operator) {
-			xmethodErrorf(jmap.ErrorUnsupportedFilter, "unknown operator %q", *op.Operator)
-		}
-		for _, c := range op.Conditions {
-			xcheckSubmissionFilter(c, depth+1)
-		}
-		return
-	}
-	var cond struct {
-		IdentityIDs []string `json:"identityIds"`
-		EmailIDs    []string `json:"emailIds"`
-		ThreadIDs   []string `json:"threadIds"`
-		UndoStatus  *string  `json:"undoStatus"`
-		Before      *string  `json:"before"`
-		After       *string  `json:"after"`
-	}
-	dec := json.NewDecoder(bytes.NewReader(filter))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&cond); err != nil {
-		xmethodErrorf(jmap.ErrorUnsupportedFilter, "parsing filter: %v", err)
-	}
-	for _, s := range []*string{cond.Before, cond.After} {
-		if s != nil {
-			if _, err := time.Parse(time.RFC3339, *s); err != nil {
-				xmethodErrorf(jmap.ErrorUnsupportedFilter, "parsing date: %v", err)
-			}
-		}
-	}
-}
-
-// xcheckSubmissionSort checks the sort for EmailSubmission/query. The RFC lists
-// "sentAt", but the property is "sendAt", we accept both. ../rfc/8621:4506
-func xcheckSubmissionSort(l []jmap.Comparator) {
-	for _, c := range l {
-		if !slices.Contains([]string{"emailId", "threadId", "sentAt", "sendAt"}, c.Property) {
-			xmethodErrorf(jmap.ErrorUnsupportedSort, "cannot sort on %q", c.Property)
-		}
-	}
-}
-
-// ../rfc/8621:4456
-func methodEmailSubmissionQuery(ar *apiRequest, args json.RawMessage) any {
-	var req jmap.QueryRequest
-	xparseArgs(args, &req)
-	ar.xcheckAccount(req.AccountID)
-	xcheckSubmissionFilter(req.Filter, 0)
-	xcheckSubmissionSort(req.Sort)
-	if req.Anchor != nil {
-		xmethodErrorf(jmap.ErrorAnchorNotFound, "anchor not found")
-	}
-	resp := jmap.QueryResponse{
-		AccountID:           ar.accountID,
-		QueryState:          submissionState,
-		CanCalculateChanges: true,
-		IDs:                 []string{},
-	}
-	if req.CalculateTotal {
-		var total int64
-		resp.Total = &total
-	}
-	return resp
-}
-
-// ../rfc/8621:4515
-func methodEmailSubmissionQueryChanges(ar *apiRequest, args json.RawMessage) any {
-	var req jmap.QueryChangesRequest
-	xparseArgs(args, &req)
-	ar.xcheckAccount(req.AccountID)
-	xcheckSubmissionFilter(req.Filter, 0)
-	xcheckSubmissionSort(req.Sort)
-	if req.SinceQueryState != submissionState {
-		xmethodErrorf(jmap.ErrorCannotCalculateChanges, "unknown query state")
-	}
-	resp := jmap.QueryChangesResponse{
-		AccountID:     ar.accountID,
-		OldQueryState: submissionState,
-		NewQueryState: submissionState,
-		Removed:       []string{},
-		Added:         []jmap.AddedItem{},
-	}
-	if req.CalculateTotal {
-		var total int64
-		resp.Total = &total
-	}
-	return resp
-}
 
 // implicitCall is returned by a method that requires an implicit method call
 // after its own response. ../rfc/8621:4551
@@ -198,17 +70,24 @@ func methodEmailSubmissionSet(ar *apiRequest, args json.RawMessage) any {
 	xparseArgs(args, &req)
 	ar.xcheckAccount(req.AccountID)
 	xcheckSetSize(req.Create, req.Update, req.Destroy)
-	if req.IfInState != nil && *req.IfInState != submissionState {
-		xmethodErrorf(jmap.ErrorStateMismatch, "state is %s", submissionState)
+
+	var oldState string
+	ar.xdbread(func(tx *bstore.Tx) {
+		oldState = submissionsState(ar.xsubmissionViews(tx))
+	})
+	if req.IfInState != nil && *req.IfInState != oldState {
+		xmethodErrorf(jmap.ErrorStateMismatch, "state is %s", oldState)
 	}
 
-	state := submissionState
-	resp := jmap.SetResponse{AccountID: ar.accountID, OldState: &state, NewState: state}
+	resp := jmap.SetResponse{AccountID: ar.accountID, OldState: &oldState}
 	notCreated := map[string]jmap.SetError{}
 	created := map[string]any{}
+	updated := map[string]any{}
+	notUpdated := map[string]jmap.SetError{}
+	notDestroyed := map[string]jmap.SetError{}
 
 	// Email ids for the submission ids (including creation references) that were
-	// successfully created.
+	// successfully created, updated or destroyed.
 	emailIDs := map[string]string{}
 
 	for _, cid := range slices.Sorted(maps.Keys(req.Create)) {
@@ -217,41 +96,106 @@ func methodEmailSubmissionSet(ar *apiRequest, args json.RawMessage) any {
 			notCreated[cid] = *serr
 			continue
 		}
-		ar.createdIDs[cid] = sub.ID
-		emailIDs["#"+cid] = sub.EmailID
-		emailIDs[sub.ID] = sub.EmailID
+		id := formatID(prefixSubmission, sub.ID)
+		ar.createdIDs[cid] = id
+		emailIDs["#"+cid] = formatID(prefixEmail, sub.MessageID)
+		emailIDs[id] = formatID(prefixEmail, sub.MessageID)
+		undoStatus := "final"
+		if sub.SendAt.After(time.Now()) {
+			undoStatus = "pending"
+		}
 		// Server-set properties. ../rfc/8620:2037
 		created[cid] = map[string]any{
-			"id":             sub.ID,
-			"threadId":       sub.ThreadID,
-			"sendAt":         sub.SendAt,
-			"undoStatus":     sub.UndoStatus,
+			"id":             id,
+			"threadId":       formatID(prefixThread, sub.ThreadID),
+			"sendAt":         formatUTCDate(sub.SendAt),
+			"undoStatus":     undoStatus,
 			"deliveryStatus": nil,
 			"dsnBlobIds":     []string{},
 			"mdnBlobIds":     []string{},
 		}
 	}
+
+	// lookup returns the submission for an id, which can be a creation reference.
+	lookup := func(id string) (submissionView, bool) {
+		rid, ok := ar.resolveID(id)
+		if !ok {
+			return submissionView{}, false
+		}
+		n, ok := parseID(prefixSubmission, rid)
+		if !ok {
+			return submissionView{}, false
+		}
+		var views []submissionView
+		ar.xdbread(func(tx *bstore.Tx) {
+			views = ar.xsubmissionViews(tx)
+		})
+		i := slices.IndexFunc(views, func(v submissionView) bool { return v.sub.ID == n })
+		if i < 0 {
+			return submissionView{}, false
+		}
+		return views[i], true
+	}
+
+	// Only undoStatus can be changed, to cancel delivery. ../rfc/8621:4241
+	for _, id := range slices.Sorted(maps.Keys(req.Update)) {
+		v, ok := lookup(id)
+		if !ok {
+			notUpdated[id] = jmap.SetError{Type: jmap.SetErrorNotFound}
+			continue
+		}
+		if serr := ar.xupdateSubmission(v, req.Update[id]); serr != nil {
+			notUpdated[id] = *serr
+			continue
+		}
+		updated[id] = nil
+		emailIDs[id] = formatID(prefixEmail, v.sub.MessageID)
+	}
+
+	// Destroying a submission does not cancel delivery. ../rfc/8621:4575
+	var destroyed []string
+	for _, id := range req.Destroy {
+		v, ok := lookup(id)
+		if !ok {
+			notDestroyed[id] = jmap.SetError{Type: jmap.SetErrorNotFound}
+			continue
+		}
+		if err := ar.acc.DB.Delete(ar.ctx, &store.EmailSubmission{ID: v.sub.ID}); err != nil {
+			panic(fmt.Errorf("removing submission: %v", err))
+		}
+		destroyed = append(destroyed, id)
+		emailIDs[id] = formatID(prefixEmail, v.sub.MessageID)
+	}
+
+	// Remove old submissions.
+	_, err := bstore.QueryDB[store.EmailSubmission](ar.ctx, ar.acc.DB).FilterLess("SendAt", time.Now().Add(-submissionKeep)).Delete()
+	if err != nil && !errors.Is(err, bstore.ErrAbsent) {
+		panic(fmt.Errorf("removing old submissions: %v", err))
+	}
+
+	ar.xdbread(func(tx *bstore.Tx) {
+		resp.NewState = submissionsState(ar.xsubmissionViews(tx))
+	})
 	if len(created) > 0 {
 		resp.Created = created
 	}
 	if len(notCreated) > 0 {
 		resp.NotCreated = notCreated
 	}
-	// No submissions exist to update or destroy.
-	for id := range req.Update {
-		if resp.NotUpdated == nil {
-			resp.NotUpdated = map[string]jmap.SetError{}
-		}
-		resp.NotUpdated[id] = jmap.SetError{Type: jmap.SetErrorNotFound}
+	if len(updated) > 0 {
+		resp.Updated = updated
 	}
-	for _, id := range req.Destroy {
-		if resp.NotDestroyed == nil {
-			resp.NotDestroyed = map[string]jmap.SetError{}
-		}
-		resp.NotDestroyed[id] = jmap.SetError{Type: jmap.SetErrorNotFound}
+	if len(notUpdated) > 0 {
+		resp.NotUpdated = notUpdated
+	}
+	if len(destroyed) > 0 {
+		resp.Destroyed = destroyed
+	}
+	if len(notDestroyed) > 0 {
+		resp.NotDestroyed = notDestroyed
 	}
 
-	// Implicit Email/set for successful submissions. ../rfc/8621:4551
+	// Implicit Email/set for successful changes. ../rfc/8621:4551
 	update := map[string]map[string]json.RawMessage{}
 	for id, patch := range req.OnSuccessUpdateEmail {
 		if emailID, ok := emailIDs[id]; ok {
@@ -274,13 +218,64 @@ func methodEmailSubmissionSet(ar *apiRequest, args json.RawMessage) any {
 	return implicitCall{resp, "Email/set", emailSet}
 }
 
-// submission is a created email submission.
-type submission struct {
-	ID         string
-	EmailID    string
-	ThreadID   string
-	SendAt     string
-	UndoStatus string
+// xupdateSubmission applies an update to a submission. Only setting undoStatus
+// to "canceled" is possible, while the message hasn't been released from the
+// queue. Other properties can be present if unchanged.
+func (ar *apiRequest) xupdateSubmission(v submissionView, patch map[string]json.RawMessage) *jmap.SetError {
+	cur := v.jmap()
+	var cancel bool
+	for _, k := range slices.Sorted(maps.Keys(patch)) {
+		if k == "undoStatus" {
+			var undo string
+			if err := json.Unmarshal(patch[k], &undo); err != nil || undo != "canceled" && undo != cur.UndoStatus {
+				return setErrorf(jmap.SetErrorInvalidProperties, []string{k}, "undoStatus can only be set to canceled")
+			}
+			cancel = undo == "canceled" && cur.UndoStatus != "canceled"
+			continue
+		}
+		var curValue map[string]json.RawMessage
+		if slices.Contains(submissionProperties, k) {
+			curValue = filterProperties(cur, []string{k})
+		}
+		var newValue any
+		if curValue == nil || json.Unmarshal(patch[k], &newValue) != nil || !jsonEqual(newValue, curValue[k]) {
+			return setErrorf(jmap.SetErrorInvalidProperties, []string{k}, "property %q cannot be changed", k)
+		}
+	}
+	if !cancel {
+		return nil
+	}
+	if cur.UndoStatus != "pending" {
+		return setErrorf(jmap.SetErrorCannotUnsend, nil, "message has been released for delivery")
+	}
+
+	// Remove the messages from the queue, if they still haven't been released.
+	n, err := queue.Drop(ar.ctx, ar.log, queue.Filter{IDs: v.sub.QueueMsgIDs, Account: ar.acc.Name, NextAttempt: ">now"})
+	if err != nil {
+		panic(fmt.Errorf("removing messages from queue: %v", err))
+	}
+	if n == 0 {
+		return setErrorf(jmap.SetErrorCannotUnsend, nil, "message has been released for delivery")
+	}
+	// If only some recipients could be canceled, it was too late for the others.
+	// The message was not delivered to the ones we canceled, so we still mark the
+	// submission as canceled.
+	if n != len(v.sub.QueueMsgIDs) {
+		ar.log.Info("canceled delivery to only some recipients", slog.Int("canceled", n), slog.Int("recipients", len(v.sub.QueueMsgIDs)))
+	}
+	err = ar.acc.DB.Write(ar.ctx, func(tx *bstore.Tx) error {
+		sub := store.EmailSubmission{ID: v.sub.ID}
+		if err := tx.Get(&sub); err != nil {
+			return err
+		}
+		sub.Canceled = true
+		return tx.Update(&sub)
+	})
+	if err != nil {
+		panic(fmt.Errorf("marking submission as canceled: %v", err))
+	}
+	ar.log.Info("message delivery canceled", slog.Int64("submissionid", v.sub.ID))
+	return nil
 }
 
 // headerAddresses returns the addresses in all header fields with the name.
@@ -325,16 +320,16 @@ func writeHeaderWithout(w io.Writer, header []byte, name string) error {
 	return nil
 }
 
-// xsubmit validates an EmailSubmission to create, and adds the message to the
-// queue.
-func (ar *apiRequest) xsubmit(raw json.RawMessage) (rsub submission, rerr *jmap.SetError) {
+// xsubmit validates an EmailSubmission to create, adds the message to the
+// queue, and stores the submission.
+func (ar *apiRequest) xsubmit(raw json.RawMessage) (rsub store.EmailSubmission, rerr *jmap.SetError) {
 	defer func() {
 		x := recover()
 		if x == nil {
 			return
 		}
 		if ce, ok := x.(createError); ok {
-			rsub, rerr = submission{}, &ce.err
+			rsub, rerr = store.EmailSubmission{}, &ce.err
 			return
 		}
 		panic(x)
@@ -444,6 +439,9 @@ func (ar *apiRequest) xsubmit(raw json.RawMessage) (rsub submission, rerr *jmap.
 	}
 
 	// Determine envelope.
+	now := time.Now()
+	sendAt := now
+	var futureReleaseRequest string
 	var mailFrom smtp.Address
 	var rcpts []smtp.Address
 	var invalid []string
@@ -474,10 +472,11 @@ func (ar *apiRequest) xsubmit(raw json.RawMessage) (rsub submission, rerr *jmap.
 			}
 		}
 	} else {
-		// We don't announce SMTP extensions, so don't accept parameters.
-		if len(envelope.MailFrom.Parameters) > 0 || slices.ContainsFunc(envelope.RcptTo, func(a jmap.Address) bool { return len(a.Parameters) > 0 }) {
-			xcreateErrorf([]string{"envelope"}, "smtp parameters not supported")
+		// Only FUTURERELEASE parameters are supported, and only when configured.
+		if slices.ContainsFunc(envelope.RcptTo, func(a jmap.Address) bool { return len(a.Parameters) > 0 }) {
+			xcreateErrorf([]string{"envelope"}, "smtp rcpt to parameters not supported")
 		}
+		sendAt, futureReleaseRequest = xfutureRelease(envelope.MailFrom.Parameters, now)
 		mailFrom, err = smtp.ParseAddress(envelope.MailFrom.Email)
 		if err != nil {
 			xerr(jmap.SetErrorForbiddenMailFrom, []string{"envelope"}, "parsing mail from address: %v", err)
@@ -600,7 +599,6 @@ func (ar *apiRequest) xsubmit(raw json.RawMessage) (rsub submission, rerr *jmap.
 	if useFromID {
 		localpartBase = strings.SplitN(string(mailFrom.Localpart), confDom.LocalpartCatchallSeparatorsEffective[0], 2)[0]
 	}
-	now := time.Now()
 	qml := make([]queue.Msg, len(rcptPaths))
 	for i, rcpt := range rcptPaths {
 		fp := mailFrom.Path()
@@ -616,20 +614,90 @@ func (ar *apiRequest) xsubmit(raw json.RawMessage) (rsub submission, rerr *jmap.
 		prefix := recvHdrFor(recvRcpt) + dkimHeaders
 		qm := queue.MakeMsg(fp, rcpt, has8bit, smtputf8, int64(len(prefix))+size, messageID, []byte(prefix), nil, now, subject)
 		qm.FromID = fromID
+		if futureReleaseRequest != "" {
+			qm.NextAttempt = sendAt
+			qm.FutureReleaseRequest = futureReleaseRequest
+		}
 		qml[i] = qm
 	}
 	if err := queue.Add(ar.ctx, ar.log, ar.acc.Name, dataFile, qml...); err != nil {
 		panic(fmt.Errorf("adding message to queue: %v", err))
 	}
-	ar.log.Info("message submitted for delivery", slog.Int64("msgid", m.ID), slog.Int("recipients", len(rcptPaths)))
+	ar.log.Info("message submitted for delivery", slog.Int64("msgid", m.ID), slog.Int("recipients", len(rcptPaths)), slog.Time("sendat", sendAt))
 
-	return submission{
-		ID:         formatID(prefixSubmission, qml[0].ID),
-		EmailID:    formatID(prefixEmail, m.ID),
-		ThreadID:   formatID(prefixThread, m.ThreadID),
-		SendAt:     formatUTCDate(now),
-		UndoStatus: "final",
-	}, nil
+	// Store the submission, with the envelope as used.
+	env := jmap.Envelope{MailFrom: jmap.Address{Email: mailFrom.String()}}
+	if envelope != nil {
+		env.MailFrom.Parameters = envelope.MailFrom.Parameters
+	}
+	sub := store.EmailSubmission{
+		IdentityID: identityID,
+		MessageID:  m.ID,
+		ThreadID:   m.ThreadID,
+		SendAt:     sendAt,
+	}
+	for i, a := range rcpts {
+		env.RcptTo = append(env.RcptTo, jmap.Address{Email: a.String()})
+		sub.Recipients = append(sub.Recipients, a.String())
+		sub.QueueMsgIDs = append(sub.QueueMsgIDs, qml[i].ID)
+	}
+	envBuf, err := json.Marshal(env)
+	if err != nil {
+		panic(fmt.Errorf("marshal envelope: %v", err))
+	}
+	sub.Envelope = string(envBuf)
+	if err := ar.acc.DB.Insert(ar.ctx, &sub); err != nil {
+		panic(fmt.Errorf("storing submission: %v", err))
+	}
+	return sub, nil
+}
+
+// xfutureRelease parses the SMTP FUTURERELEASE parameters for MAIL FROM, HOLDFOR
+// or HOLDUNTIL, returning when to release the message, and the request for DSNs.
+// Without parameters, the message is released immediately. ../rfc/4865:92
+func xfutureRelease(params map[string]*string, now time.Time) (time.Time, string) {
+	if len(params) == 0 {
+		return now, ""
+	}
+	maxDelay := mox.Conf.Static.JMAPMaxDelayedSend
+	if maxDelay <= 0 {
+		xcreateErrorf([]string{"envelope"}, "smtp parameters not supported, delayed sending is not enabled")
+	}
+	if len(params) > 1 {
+		xcreateErrorf([]string{"envelope"}, "only a single parameter, HOLDFOR or HOLDUNTIL, is supported")
+	}
+	var t time.Time
+	var request string
+	for k, v := range params {
+		if v == nil {
+			xcreateErrorf([]string{"envelope"}, "parameter %s requires a value", k)
+		}
+		switch strings.ToUpper(k) {
+		case "HOLDFOR":
+			n, err := strconv.ParseInt(*v, 10, 64)
+			if err != nil || n < 0 || len(*v) > 9 {
+				xcreateErrorf([]string{"envelope"}, "invalid HOLDFOR value %q", *v)
+			}
+			t = now.Add(time.Duration(n) * time.Second)
+			request = fmt.Sprintf("for;%d", n)
+		case "HOLDUNTIL":
+			var err error
+			t, err = time.Parse(time.RFC3339, *v)
+			if err != nil {
+				xcreateErrorf([]string{"envelope"}, "invalid HOLDUNTIL value %q: %v", *v, err)
+			}
+			if !t.After(now) {
+				xcreateErrorf([]string{"envelope"}, "HOLDUNTIL is in the past")
+			}
+			request = "until;" + *v
+		default:
+			xcreateErrorf([]string{"envelope"}, "smtp parameter %q not supported", k)
+		}
+	}
+	if t.Sub(now) > maxDelay {
+		xcreateErrorf([]string{"envelope"}, "delay longer than maximum of %d seconds", int64(maxDelay/time.Second))
+	}
+	return t, request
 }
 
 // xrandomID returns a random id of n bytes, base64url-encoded.

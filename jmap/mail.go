@@ -153,3 +153,18 @@ const (
 	SetErrorForbiddenToSend   = "forbiddenToSend"
 	SetErrorCannotUnsend      = "cannotUnsend"
 )
+
+// SearchSnippet has the parts of an email that match the text of a filter, with
+// HTML-escaped text and matches wrapped in <mark></mark>. ../rfc/8621:3786
+type SearchSnippet struct {
+	EmailID string  `json:"emailId"`
+	Subject *string `json:"subject"` // Nil if the subject doesn't match.
+	Preview *string `json:"preview"` // Section of the body with a match, nil if no match. At most 255 bytes.
+}
+
+// SearchSnippetGetResponse is the response for SearchSnippet/get. ../rfc/8621:3849
+type SearchSnippetGetResponse struct {
+	AccountID string          `json:"accountId"`
+	List      []SearchSnippet `json:"list"`
+	NotFound  []string        `json:"notFound"` // Nil if all were found.
+}

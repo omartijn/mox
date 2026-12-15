@@ -161,7 +161,7 @@ func (p *pusher) run() {
 	load := func() bool {
 		var all []store.PushSubscription
 		err := acc.DB.Write(context.Background(), func(tx *bstore.Tx) error {
-			current = xpushStates(tx)
+			current = xpushStates(tx, acc)
 			fp := xpasswordFingerprint(tx)
 			now := time.Now()
 			nextExpire = time.Time{}

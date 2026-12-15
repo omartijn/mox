@@ -31,6 +31,7 @@ var pushTypes = []struct {
 	{"Email", "e"},
 	{"Thread", "t"},
 	{"EmailDelivery", "d"}, // ../rfc/8621:434
+	{"Quota", "q"},         // ../rfc/9425:396
 }
 
 // Ping intervals are clamped to these values, in seconds. The minimum must not be
@@ -55,17 +56,18 @@ var eventSourceLimiter = newConcurrencyLimiter(maxEventSourceConnections)
 type pushStates map[string]string
 
 // xpushStates returns the current states for all push types.
-func xpushStates(tx *bstore.Tx) pushStates {
+func xpushStates(tx *bstore.Tx, acc *store.Account) pushStates {
 	email := formatState(xemailState(tx))
 	return pushStates{
 		"Mailbox":       formatState(xmailboxState(tx)),
 		"Email":         email,
 		"Thread":        email, // Threads only change when emails change.
 		"EmailDelivery": formatState(xemailDeliveryState(tx)),
+		"Quota":         xquotaState(tx, acc).String(),
 	}
 }
 
-// eventID returns the event id encoding the states, e.g. "m5.e9.t9.d8".
+// eventID returns the event id encoding the states, e.g. "m5.e9.t9.d8.q1234-0".
 func (ps pushStates) eventID() string {
 	var l []string
 	for _, pt := range pushTypes {
@@ -86,7 +88,11 @@ func parseEventID(s string) (pushStates, bool) {
 		if i < 0 {
 			return nil, false
 		}
-		if _, ok := parseState(t[1:]); !ok {
+		if pushTypes[i].name == "Quota" {
+			if _, ok := parseQuotaState(t[1:]); !ok {
+				return nil, false
+			}
+		} else if _, ok := parseState(t[1:]); !ok {
 			return nil, false
 		}
 		ps[pushTypes[i].name] = t[1:]
@@ -173,7 +179,7 @@ func (s server) serveEventSource(log mlog.Log, w http.ResponseWriter, r *http.Re
 		// Not the request context: a disconnect is handled in the event loop, it must not
 		// cause a failing read.
 		err := acc.DB.Read(context.Background(), func(tx *bstore.Tx) error {
-			ps = xpushStates(tx)
+			ps = xpushStates(tx, acc)
 			return nil
 		})
 		if err != nil {

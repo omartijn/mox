@@ -151,7 +151,7 @@ func TestEventSource(t *testing.T) {
 		t.Helper()
 		var ps pushStates
 		err := acc.DB.Read(ctxbg, func(tx *bstore.Tx) error {
-			ps = xpushStates(tx)
+			ps = xpushStates(tx, acc)
 			return nil
 		})
 		tcheckf(t, err, "read states")
@@ -186,7 +186,13 @@ func TestEventSource(t *testing.T) {
 		eventSourceLimiter.release("mjl")
 	}
 
-	all := newTestEventSource(t, hs.URL, "types=*&closeafter=no&ping=0", "")
+	// All types except Quota: message removals lower the used size when the
+	// message is erased in the background, so the timing of Quota changes is not
+	// predictable here. Quota is tested in TestQuota.
+	const allTypes = "types=Mailbox,Email,Thread,EmailDelivery"
+	allTypesMap := map[string]bool{"Mailbox": true, "Email": true, "Thread": true, "EmailDelivery": true}
+
+	all := newTestEventSource(t, hs.URL, allTypes+"&closeafter=no&ping=0", "")
 	defer all.close()
 	delivery := newTestEventSource(t, hs.URL, "types=EmailDelivery,Bogus&closeafter=no&ping=0", "")
 	defer delivery.close()
@@ -197,7 +203,7 @@ func TestEventSource(t *testing.T) {
 	// New message changes all types.
 	m := tdeliver(t, acc, "Inbox", store.Flags{})
 	ps1 := states()
-	id1 := all.expectState(map[string]string(ps1))
+	id1 := all.expectState(map[string]string(ps1.changed(ps0, allTypesMap)))
 	tcompare(t, id1, ps1.eventID())
 	delivery.expectState(map[string]string{"EmailDelivery": ps1["EmailDelivery"]})
 
@@ -216,19 +222,19 @@ func TestEventSource(t *testing.T) {
 	once.expectClosed()
 	once.close()
 	// Removal changes the delivery state too, because the latest message is gone.
-	all.expectState(map[string]string(ps3.changed(ps2, nil)))
+	all.expectState(map[string]string(ps3.changed(ps2, allTypesMap)))
 	delivery.expectState(map[string]string{"EmailDelivery": ps0["EmailDelivery"]})
 
 	// Reconnect with Last-Event-ID, missed changes are sent immediately.
-	missed := newTestEventSource(t, hs.URL, "types=*&closeafter=no&ping=0", id1)
-	missed.expectState(map[string]string(ps3.changed(ps1, nil)))
+	missed := newTestEventSource(t, hs.URL, allTypes+"&closeafter=no&ping=0", id1)
+	missed.expectState(map[string]string(ps3.changed(ps1, allTypesMap)))
 	missed.close()
 	// With current id, nothing to send.
-	current := newTestEventSource(t, hs.URL, "types=*&closeafter=state&ping=0", ps3.eventID())
+	current := newTestEventSource(t, hs.URL, allTypes+"&closeafter=state&ping=0", ps3.eventID())
 	current.expectNone()
 	current.close()
 	// Invalid ids are ignored.
-	bogus := newTestEventSource(t, hs.URL, "types=*&closeafter=state&ping=0", "x1.y2")
+	bogus := newTestEventSource(t, hs.URL, allTypes+"&closeafter=state&ping=0", "x1.y2")
 	bogus.expectNone()
 	bogus.close()
 
@@ -244,12 +250,12 @@ func TestEventSource(t *testing.T) {
 }
 
 func TestEventID(t *testing.T) {
-	ps := pushStates{"Mailbox": "5", "Email": "9", "Thread": "9", "EmailDelivery": "8"}
-	tcompare(t, ps.eventID(), "m5.e9.t9.d8")
-	xps, ok := parseEventID("m5.e9.t9.d8")
+	ps := pushStates{"Mailbox": "5", "Email": "9", "Thread": "9", "EmailDelivery": "8", "Quota": "1234-0"}
+	tcompare(t, ps.eventID(), "m5.e9.t9.d8.q1234-0")
+	xps, ok := parseEventID("m5.e9.t9.d8.q1234-0")
 	tcompare(t, ok, true)
 	tcompare(t, xps, ps)
-	for _, s := range []string{"", "m5.e9.t9", "m5.e9.t9.d8.x1", "m5.e9.t9.d08", "m5..e9.t9.d8", "m5.e9.t9.dx"} {
+	for _, s := range []string{"", "m5.e9.t9.d8", "m5.e9.t9.d8.q1-0.x1", "m5.e9.t9.d08.q1-0", "m5..e9.t9.d8.q1-0", "m5.e9.t9.dx.q1-0", "m5.e9.t9.d8.q1", "m5.e9.t9.d8.q01-0", "m5.e9.t9.d8.q1-"} {
 		_, ok := parseEventID(s)
 		tcompare(t, ok, false)
 	}

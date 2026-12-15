@@ -406,7 +406,7 @@ func TestPusher(t *testing.T) {
 		t.Helper()
 		var ps pushStates
 		err := acc.DB.Read(ctxbg, func(tx *bstore.Tx) error {
-			ps = xpushStates(tx)
+			ps = xpushStates(tx, acc)
 			return nil
 		})
 		tcheckf(t, err, "read states")

@@ -75,6 +75,11 @@ func init() {
 		"Identity/changes":     {jmap.CapabilitySubmission, methodIdentityChanges},
 		"Identity/set":         {jmap.CapabilitySubmission, methodIdentitySet},
 
+		"Quota/get":          {jmap.CapabilityQuota, methodQuotaGet},
+		"Quota/changes":      {jmap.CapabilityQuota, methodQuotaChanges},
+		"Quota/query":        {jmap.CapabilityQuota, methodQuotaQuery},
+		"Quota/queryChanges": {jmap.CapabilityQuota, methodQuotaQueryChanges},
+
 		"EmailSubmission/get":          {jmap.CapabilitySubmission, methodEmailSubmissionGet},
 		"EmailSubmission/changes":      {jmap.CapabilitySubmission, methodEmailSubmissionChanges},
 		"EmailSubmission/query":        {jmap.CapabilitySubmission, methodEmailSubmissionQuery},
@@ -89,6 +94,7 @@ var capabilities = map[string]bool{
 	jmap.CapabilityCore:       true,
 	jmap.CapabilityMail:       true,
 	jmap.CapabilitySubmission: true,
+	jmap.CapabilityQuota:      true,
 }
 
 // apiLimiter limits the number of API requests in progress per account.

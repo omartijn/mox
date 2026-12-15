@@ -307,7 +307,7 @@ Also see http://sieve.info/documents
 8887	Roadmap	-	A JSON Meta Application Protocol (JMAP) Subprotocol for WebSocket
 9007	?	-	Handling Message Disposition Notification with the JSON Meta Application Protocol (JMAP)
 9219	No	-	S/MIME Signature Verification Extension to the JSON Meta Application Protocol (JMAP)
-9425	No	-	JSON Meta Application Protocol (JMAP) for Quotas
+9425	Roadmap	-	JSON Meta Application Protocol (JMAP) for Quotas
 6901	-Yes	-	JavaScript Object Notation (JSON) Pointer
 7493	-?	-	The I-JSON Message Format
 7807	-Yes	Obs	(RFC 9457) Problem Details for HTTP APIs

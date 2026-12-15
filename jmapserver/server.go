@@ -253,6 +253,8 @@ func (s server) session(r *http.Request, acc *store.Account, loginAddress string
 			jmap.CapabilityMail: struct{}{},
 			// Empty object in session. ../rfc/8621:354
 			jmap.CapabilitySubmission: struct{}{},
+			// Empty object in session and account. ../rfc/9425:121
+			jmap.CapabilityQuota: struct{}{},
 		},
 		Accounts: map[string]jmap.Account{
 			id: {
@@ -271,6 +273,7 @@ func (s server) session(r *http.Request, acc *store.Account, loginAddress string
 					jmap.CapabilitySubmission: jmap.SubmissionCapabilities{
 						SubmissionExtensions: map[string][]string{},
 					},
+					jmap.CapabilityQuota: struct{}{},
 				},
 			},
 		},
@@ -278,6 +281,7 @@ func (s server) session(r *http.Request, acc *store.Account, loginAddress string
 		PrimaryAccounts: map[string]string{
 			jmap.CapabilityMail:       id,
 			jmap.CapabilitySubmission: id,
+			jmap.CapabilityQuota:      id,
 		},
 		Username: loginAddress,
 		APIURL:   base + "api/",

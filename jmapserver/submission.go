@@ -158,15 +158,7 @@ func methodEmailSubmissionQuery(ar *apiRequest, args json.RawMessage) any {
 
 // ../rfc/8621:4515
 func methodEmailSubmissionQueryChanges(ar *apiRequest, args json.RawMessage) any {
-	var req struct {
-		AccountID       string            `json:"accountId"`
-		Filter          json.RawMessage   `json:"filter"`
-		Sort            []jmap.Comparator `json:"sort"`
-		SinceQueryState string            `json:"sinceQueryState"`
-		MaxChanges      *int64            `json:"maxChanges"`
-		UpToID          *string           `json:"upToId"`
-		CalculateTotal  bool              `json:"calculateTotal"`
-	}
+	var req jmap.QueryChangesRequest
 	xparseArgs(args, &req)
 	ar.xcheckAccount(req.AccountID)
 	xcheckSubmissionFilter(req.Filter, 0)

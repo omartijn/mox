@@ -682,7 +682,18 @@ func methodEmailQuery(ar *apiRequest, args json.RawMessage) any {
 		})
 	}
 
-	total := int64(len(results))
+	ids := make([]int64, len(results))
+	for i, r := range results {
+		ids[i] = r.id
+	}
+	xqueryWindow(req.QueryRequest, ids, prefixEmail, &resp)
+	return resp
+}
+
+// xqueryWindow sets the total, position, limit and ids in resp, for the ids of
+// all results of a query.
+func xqueryWindow(req jmap.QueryRequest, ids []int64, prefix string, resp *jmap.QueryResponse) {
+	total := int64(len(ids))
 	if req.CalculateTotal {
 		resp.Total = &total
 	}
@@ -690,10 +701,10 @@ func methodEmailQuery(ar *apiRequest, args json.RawMessage) any {
 	// Determine position. ../rfc/8620:2476
 	pos := req.Position
 	if req.Anchor != nil {
-		anchorID, ok := parseID(prefixEmail, *req.Anchor)
+		anchorID, ok := parseID(prefix, *req.Anchor)
 		index := -1
 		if ok {
-			index = slices.IndexFunc(results, func(r queryResult) bool { return r.id == anchorID })
+			index = slices.Index(ids, anchorID)
 		}
 		if index < 0 {
 			xmethodErrorf(jmap.ErrorAnchorNotFound, "anchor not found in results")
@@ -712,9 +723,8 @@ func methodEmailQuery(ar *apiRequest, args json.RawMessage) any {
 		resp.Limit = &limit
 	}
 	for i := pos; i < total && i < pos+limit; i++ {
-		resp.IDs = append(resp.IDs, formatID(prefixEmail, results[i].id))
+		resp.IDs = append(resp.IDs, formatID(prefix, ids[i]))
 	}
-	return resp
 }
 
 // methodEmailQueryChanges implements Email/queryChanges. We don't keep the
@@ -722,14 +732,8 @@ func methodEmailQuery(ar *apiRequest, args json.RawMessage) any {
 // query again. ../rfc/8621:2807
 func methodEmailQueryChanges(ar *apiRequest, args json.RawMessage) any {
 	var req struct {
-		AccountID       string            `json:"accountId"`
-		Filter          json.RawMessage   `json:"filter"`
-		Sort            []jmap.Comparator `json:"sort"`
-		SinceQueryState string            `json:"sinceQueryState"`
-		MaxChanges      *int64            `json:"maxChanges"`
-		UpToID          *string           `json:"upToId"`
-		CalculateTotal  bool              `json:"calculateTotal"`
-		CollapseThreads bool              `json:"collapseThreads"`
+		jmap.QueryChangesRequest
+		CollapseThreads bool `json:"collapseThreads"`
 	}
 	xparseArgs(args, &req)
 	ar.xcheckAccount(req.AccountID)

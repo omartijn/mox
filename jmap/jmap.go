@@ -335,6 +335,18 @@ type QueryResponse struct {
 	Limit               *int64   `json:"limit,omitempty"`
 }
 
+// QueryChangesRequest is the request for a /queryChanges method. The filter is
+// type-specific. ../rfc/8620:2626
+type QueryChangesRequest struct {
+	AccountID       string          `json:"accountId"`
+	Filter          json.RawMessage `json:"filter"`
+	Sort            []Comparator    `json:"sort"`
+	SinceQueryState string          `json:"sinceQueryState"`
+	MaxChanges      *int64          `json:"maxChanges"`
+	UpToID          *string         `json:"upToId"`
+	CalculateTotal  bool            `json:"calculateTotal"`
+}
+
 // SetRequest is the request for a /set method. Objects to create and patches
 // are type-specific. ../rfc/8620:1864
 type SetRequest struct {

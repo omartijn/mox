@@ -60,6 +60,8 @@ func init() {
 		"Mailbox/get":          {jmap.CapabilityMail, methodMailboxGet},
 		"Mailbox/changes":      {jmap.CapabilityMail, methodMailboxChanges},
 		"Mailbox/set":          {jmap.CapabilityMail, methodMailboxSet},
+		"Mailbox/query":        {jmap.CapabilityMail, methodMailboxQuery},
+		"Mailbox/queryChanges": {jmap.CapabilityMail, methodMailboxQueryChanges},
 		"Email/get":            {jmap.CapabilityMail, methodEmailGet},
 		"Email/changes":        {jmap.CapabilityMail, methodEmailChanges},
 		"Email/set":            {jmap.CapabilityMail, methodEmailSet},

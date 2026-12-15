@@ -1,9 +1,7 @@
 package jmapserver
 
 import (
-	"encoding/json"
 	"io"
-	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -29,17 +27,7 @@ func TestEmailCreate(t *testing.T) {
 
 	upload := func(ctype, data string) string {
 		t.Helper()
-		r := httptest.NewRequest("POST", "/upload/"+accID+"/", strings.NewReader(data))
-		r.Host = "mox.example"
-		r.SetBasicAuth("mjl@mox.example", password)
-		r.Header.Set("Content-Type", ctype)
-		w := httptest.NewRecorder()
-		s.ServeHTTP(w, r)
-		tcompare(t, w.Code, http.StatusCreated)
-		var ur struct{ BlobID string }
-		err := json.Unmarshal(w.Body.Bytes(), &ur)
-		tcheckf(t, err, "parse upload response")
-		return ur.BlobID
+		return tupload(t, s, accID, ctype, data)
 	}
 
 	type setResp struct {
@@ -267,17 +255,7 @@ func TestEmailCreateLineEndings(t *testing.T) {
 
 	upload := func(data string) string {
 		t.Helper()
-		r := httptest.NewRequest("POST", "/upload/"+accID+"/", strings.NewReader(data))
-		r.Host = "mox.example"
-		r.SetBasicAuth("mjl@mox.example", password)
-		r.Header.Set("Content-Type", "message/rfc822")
-		w := httptest.NewRecorder()
-		s.ServeHTTP(w, r)
-		tcompare(t, w.Code, http.StatusCreated)
-		var ur struct{ BlobID string }
-		err := json.Unmarshal(w.Body.Bytes(), &ur)
-		tcheckf(t, err, "parse upload response")
-		return ur.BlobID
+		return tupload(t, s, accID, "message/rfc822", data)
 	}
 	create := func(body string) jmap.SetResponse {
 		t.Helper()

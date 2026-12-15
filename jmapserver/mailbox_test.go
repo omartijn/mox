@@ -76,6 +76,22 @@ func tcallErr(t *testing.T, s server, method string, args string, expType string
 	tcompare(t, e.Type, expType)
 }
 
+// tupload uploads data as a blob, returning the blob id.
+func tupload(t *testing.T, s server, accID, ctype, data string) string {
+	t.Helper()
+	r := httptest.NewRequest("POST", "/upload/"+accID+"/", strings.NewReader(data))
+	r.Host = "mox.example"
+	r.SetBasicAuth(testLoginAddress, password)
+	r.Header.Set("Content-Type", ctype)
+	w := httptest.NewRecorder()
+	s.ServeHTTP(w, r)
+	tcompare(t, w.Code, http.StatusCreated)
+	var ur struct{ BlobID string }
+	err := json.Unmarshal(w.Body.Bytes(), &ur)
+	tcheckf(t, err, "parse upload response")
+	return ur.BlobID
+}
+
 var tdeliverCount int
 
 // tdeliver delivers a simple message to the mailbox, with a unique message-id.

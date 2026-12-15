@@ -67,6 +67,23 @@ func checkKeyword(kw string) error {
 	return store.CheckKeyword(kw)
 }
 
+// parseKeywords checks keywords from a request, which must have true as value,
+// returning them in lower case.
+func parseKeywords(m map[string]bool) (map[string]bool, error) {
+	kws := map[string]bool{}
+	for kw, b := range m {
+		if !b {
+			return nil, errors.New("values in keywords must be true")
+		}
+		kw = strings.ToLower(kw)
+		if err := checkKeyword(kw); err != nil {
+			return nil, fmt.Errorf("invalid keyword %q: %v", kw, err)
+		}
+		kws[kw] = true
+	}
+	return kws, nil
+}
+
 // flagsKeywords returns the flags and other keywords for a set of keywords. The
 // Deleted flag is kept from orig, it cannot be set through JMAP.
 func flagsKeywords(orig store.Flags, kws map[string]bool) (store.Flags, []string) {

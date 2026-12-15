@@ -502,15 +502,9 @@ func (ar *apiRequest) xcomposeEmail(raw json.RawMessage) (rec *emailCreate, rerr
 			if err := json.Unmarshal(v, &m); err != nil {
 				xcreateErrorf([]string{k}, "keywords must be an object")
 			}
-			for kw, b := range m {
-				if !b {
-					xcreateErrorf([]string{k}, "values in keywords must be true")
-				}
-				kw = strings.ToLower(kw)
-				if err := checkKeyword(kw); err != nil {
-					xcreateErrorf([]string{k}, "invalid keyword %q: %v", kw, err)
-				}
-				kws[kw] = true
+			var err error
+			if kws, err = parseKeywords(m); err != nil {
+				xcreateErrorf([]string{k}, "%v", err)
 			}
 		case "receivedAt":
 			var s string

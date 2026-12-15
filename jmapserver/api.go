@@ -65,6 +65,7 @@ func init() {
 		"Email/get":            {jmap.CapabilityMail, methodEmailGet},
 		"Email/changes":        {jmap.CapabilityMail, methodEmailChanges},
 		"Email/set":            {jmap.CapabilityMail, methodEmailSet},
+		"Email/import":         {jmap.CapabilityMail, methodEmailImport},
 		"Email/query":          {jmap.CapabilityMail, methodEmailQuery},
 		"Email/queryChanges":   {jmap.CapabilityMail, methodEmailQueryChanges},
 		"Thread/get":           {jmap.CapabilityMail, methodThreadGet},

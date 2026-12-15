@@ -239,16 +239,23 @@ func (ed *emailData) xpreview() string {
 	return previewText(s)
 }
 
-// emailProps returns the requested properties for a message.
+// emailProps returns the requested properties for a stored message.
 func (ar *apiRequest) emailProps(m store.Message, req emailGetRequest, properties, bodyProperties []string) map[string]any {
 	// The message file is only opened when needed.
 	ed := &emailData{ar: ar, m: m}
 	defer ed.close()
+	return ed.props(&m, formatID(prefixBlob, m.ID), m.Size, req, properties, bodyProperties)
+}
+
+// props returns the requested properties of the message, with blobID as blob id
+// of the message, and as base for blob ids of its parts. For messages parsed with
+// Email/parse, m is nil, and the metadata properties are null. ../rfc/8621:3343
+func (ed *emailData) props(m *store.Message, blobID string, size int64, req emailGetRequest, properties, bodyProperties []string) map[string]any {
 	headers := ed.xheaders
 	partList := func(l []*bodyPart) []any {
 		r := []any{}
 		for _, bp := range l {
-			r = append(r, bp.xprops(m.ID, bodyProperties, false))
+			r = append(r, bp.xprops(blobID, bodyProperties, false))
 		}
 		return r
 	}
@@ -256,21 +263,28 @@ func (ar *apiRequest) emailProps(m store.Message, req emailGetRequest, propertie
 	r := map[string]any{}
 	for _, p := range properties {
 		switch p {
-		case "id":
-			r[p] = formatID(prefixEmail, m.ID)
+		case "id", "threadId", "mailboxIds", "keywords", "receivedAt":
+			if m == nil {
+				r[p] = nil
+				continue
+			}
+			switch p {
+			case "id":
+				r[p] = formatID(prefixEmail, m.ID)
+			case "threadId":
+				r[p] = formatID(prefixThread, m.ThreadID)
+			case "mailboxIds":
+				// A message is always in a single mailbox in mox.
+				r[p] = map[string]bool{formatID(prefixMailbox, m.MailboxID): true}
+			case "keywords":
+				r[p] = emailKeywords(*m)
+			case "receivedAt":
+				r[p] = formatUTCDate(m.Received)
+			}
 		case "blobId":
-			r[p] = formatID(prefixBlob, m.ID)
-		case "threadId":
-			r[p] = formatID(prefixThread, m.ThreadID)
-		case "mailboxIds":
-			// A message is always in a single mailbox in mox.
-			r[p] = map[string]bool{formatID(prefixMailbox, m.MailboxID): true}
-		case "keywords":
-			r[p] = emailKeywords(m)
+			r[p] = blobID
 		case "size":
-			r[p] = m.Size
-		case "receivedAt":
-			r[p] = formatUTCDate(m.Received)
+			r[p] = size
 		case "headers":
 			l := []jmap.EmailHeader{}
 			for _, f := range headers() {
@@ -278,7 +292,7 @@ func (ar *apiRequest) emailProps(m store.Message, req emailGetRequest, propertie
 			}
 			r[p] = l
 		case "bodyStructure":
-			r[p] = ed.xstructure().xprops(m.ID, bodyProperties, true)
+			r[p] = ed.xstructure().xprops(blobID, bodyProperties, true)
 		case "bodyValues":
 			r[p] = ed.xbodyValues(req)
 		case "textBody":

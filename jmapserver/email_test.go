@@ -288,7 +288,7 @@ charset
 `, "\n", "\r\n")
 	m := tdeliverMsg(t, acc, "Inbox", store.Message{}, msg)
 	eid := formatID(prefixEmail, m.ID)
-	blob := func(partID string) string { return bodyPartBlobID(m.ID, partID) }
+	blob := func(partID string) string { return bodyPartBlobID(formatID(prefixBlob, m.ID), partID) }
 
 	var resp jmap.GetResponse[map[string]any]
 	tcall1(t, s, "Email/get", `{"accountId": "`+accID+`", "ids": ["`+eid+`"], "properties": ["bodyStructure", "textBody", "htmlBody", "attachments", "hasAttachment", "preview", "bodyValues"], "bodyProperties": ["partId", "blobId", "type", "name", "disposition", "cid", "language"], "fetchAllBodyValues": true, "maxBodyValueBytes": 9}`, &resp)

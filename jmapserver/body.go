@@ -205,15 +205,16 @@ func hasAttachment(attachments []*bodyPart) bool {
 	return false
 }
 
-// bodyPartBlobID returns the blob id for a part: "b" followed by the message id,
-// and the part id with dots replaced by underscores (dots are not allowed in ids).
-func bodyPartBlobID(msgID int64, partID string) string {
-	return fmt.Sprintf("%s%d_%s", prefixBlob, msgID, strings.ReplaceAll(partID, ".", "_"))
+// bodyPartBlobID returns the blob id for a part: the blob id of the message,
+// e.g. "b" followed by the message id, an underscore, and the part id with dots
+// replaced by underscores (dots are not allowed in ids).
+func bodyPartBlobID(messageBlobID string, partID string) string {
+	return messageBlobID + "_" + strings.ReplaceAll(partID, ".", "_")
 }
 
 // xprops returns the requested properties of a body part. For multiparts, subParts
 // is always included in the structure, otherwise the structure is lost.
-func (bp *bodyPart) xprops(msgID int64, properties []string, withSubParts bool) map[string]any {
+func (bp *bodyPart) xprops(messageBlobID string, properties []string, withSubParts bool) map[string]any {
 	var fields []headerField
 	headers := func() []headerField {
 		if fields == nil {
@@ -244,7 +245,7 @@ func (bp *bodyPart) xprops(msgID int64, properties []string, withSubParts bool) 
 			if isMultipart {
 				r[prop] = nil
 			} else {
-				r[prop] = bodyPartBlobID(msgID, bp.PartID)
+				r[prop] = bodyPartBlobID(messageBlobID, bp.PartID)
 			}
 		case "size":
 			if isMultipart {
@@ -303,7 +304,7 @@ func (bp *bodyPart) xprops(msgID int64, properties []string, withSubParts bool) 
 	if isMultipart && (withSubParts || slices.Contains(properties, "subParts")) {
 		l := []any{}
 		for _, sp := range bp.SubParts {
-			l = append(l, sp.xprops(msgID, properties, withSubParts))
+			l = append(l, sp.xprops(messageBlobID, properties, withSubParts))
 		}
 		r["subParts"] = l
 	} else if slices.Contains(properties, "subParts") {

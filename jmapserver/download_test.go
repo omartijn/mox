@@ -23,7 +23,7 @@ func TestParseBlobID(t *testing.T) {
 		}
 		tcompare(t, b, exp)
 		if exp.PartID != "" {
-			tcompare(t, bodyPartBlobID(b.MsgID, b.PartID), s)
+			tcompare(t, bodyPartBlobID(formatID(prefixBlob, b.MsgID), b.PartID), s)
 		}
 	}
 	for _, s := range []string{"", "b", "b0", "b01", "x1", "b1_", "b1__1", "b1_0", "b1_01", "b1_a", "b1.1", "b1_1.1", "b1_1234567890"} {

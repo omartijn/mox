@@ -45,12 +45,20 @@ func uploadDir(acc *store.Account) string {
 }
 
 // parseUploadBlobID returns the path to the uploaded blob, if the id is valid.
-func parseUploadBlobID(acc *store.Account, blobID string) (string, bool) {
+// Blob ids for parts of an uploaded message, as returned by Email/parse, have an
+// underscore and the part id after the hash. The part id has dots.
+func parseUploadBlobID(acc *store.Account, blobID string) (path, partID string, ok bool) {
 	h, ok := strings.CutPrefix(blobID, prefixUpload)
+	h, partStr, hasPart := strings.Cut(h, "_")
 	if !ok || len(h) != 32 || strings.Trim(h, "0123456789abcdef") != "" {
-		return "", false
+		return "", "", false
 	}
-	return filepath.Join(uploadDir(acc), h), true
+	if hasPart {
+		if partID, ok = parseBlobPartID(partStr); !ok {
+			return "", "", false
+		}
+	}
+	return filepath.Join(uploadDir(acc), h), partID, true
 }
 
 // cleanupUploads removes expired uploads, and returns the total size of the

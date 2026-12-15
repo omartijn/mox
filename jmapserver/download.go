@@ -40,31 +40,58 @@ func parseBlobID(s string) (blob, bool) {
 	if !hasPart {
 		return blob{MsgID: msgID}, true
 	}
-	l := strings.Split(partStr, "_")
+	partID, ok := parseBlobPartID(partStr)
+	return blob{msgID, partID}, ok
+}
+
+// parseBlobPartID parses the part of a blob id after the first underscore,
+// returning a part id with dots, e.g. "1.2" for "1_2".
+func parseBlobPartID(s string) (string, bool) {
+	l := strings.Split(s, "_")
 	for _, t := range l {
 		// Canonical positive numbers only, so there is one blob id per blob.
 		if t == "" || t[0] == '0' || strings.Trim(t, "0123456789") != "" || len(t) > 9 {
-			return blob{}, false
+			return "", false
 		}
 	}
-	return blob{msgID, strings.Join(l, ".")}, true
+	return strings.Join(l, "."), true
 }
 
-// findPart returns the part for a part id as returned by bodyStructure.
+// findPart returns the part for a part id as returned by bodyStructure. The root
+// of a message that is not multipart has part id "1". Part ids continue into
+// attached messages (message/rfc822 or message/global parts), relative to the
+// attached message, e.g. "2.1" for the body of a single-part message attached as
+// part 2. This allows downloading parts of messages from Email/parse.
 func findPart(root *message.Part, partID string) (*message.Part, bool) {
-	if root.MediaType != "MULTIPART" {
-		return root, partID == "1"
-	}
+	l := strings.Split(partID, ".")
 	p := root
-	for t := range strings.SplitSeq(partID, ".") {
+	for {
+		// p is the root of a message.
 		if p.MediaType != "MULTIPART" {
+			if l[0] != "1" {
+				return nil, false
+			}
+			l = l[1:]
+		}
+		for len(l) > 0 && p.MediaType == "MULTIPART" {
+			i, err := strconv.Atoi(l[0])
+			if err != nil || i <= 0 || i > len(p.Parts) {
+				return nil, false
+			}
+			p = &p.Parts[i-1]
+			l = l[1:]
+		}
+		if len(l) == 0 {
+			break
+		}
+		// More part ids, p must be an attached message.
+		if p.Message == nil {
 			return nil, false
 		}
-		i, err := strconv.Atoi(t)
-		if err != nil || i <= 0 || i > len(p.Parts) {
+		if err := p.SetMessageReaderAt(); err != nil {
 			return nil, false
 		}
-		p = &p.Parts[i-1]
+		p = p.Message
 	}
 	if p.MediaType == "MULTIPART" {
 		return nil, false // Multiparts have no blob.
@@ -167,7 +194,7 @@ type blobContent struct {
 // content of message parts is decoded. If the blob doesn't exist, false is
 // returned. The blob must be closed by the caller.
 func openBlob(ctx context.Context, log mlog.Log, acc *store.Account, blobID string) (blobContent, bool) {
-	if path, ok := parseUploadBlobID(acc, blobID); ok {
+	if path, partID, ok := parseUploadBlobID(acc, blobID); ok {
 		f, err := os.Open(path)
 		if err != nil {
 			if !errors.Is(err, fs.ErrNotExist) {
@@ -184,7 +211,24 @@ func openBlob(ctx context.Context, log mlog.Log, acc *store.Account, blobID stri
 			closef()
 			panic(fmt.Errorf("stat upload: %v", err))
 		}
-		return blobContent{f, fi.Size(), fi.ModTime(), closef}, true
+		if partID == "" {
+			return blobContent{f, fi.Size(), fi.ModTime(), closef}, true
+		}
+		// Part of an uploaded message, e.g. from Email/parse.
+		root, err := message.Parse(log.Logger, false, f)
+		if err == nil {
+			err = root.Walk(log.Logger, nil)
+		}
+		if err != nil {
+			closef()
+			return blobContent{}, false
+		}
+		p, ok := findPart(&root, partID)
+		if !ok {
+			closef()
+			return blobContent{}, false
+		}
+		return blobContent{p.Reader(), -1, fi.ModTime(), closef}, true
 	}
 
 	b, ok := parseBlobID(blobID)

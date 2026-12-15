@@ -388,4 +388,8 @@ const (
 	SetErrorBlobNotFound     = "blobNotFound"
 	SetErrorTooManyKeywords  = "tooManyKeywords"
 	SetErrorTooManyMailboxes = "tooManyMailboxes"
+
+	// For Mailbox/set destroy. ../rfc/8621:860
+	SetErrorMailboxHasChild = "mailboxHasChild"
+	SetErrorMailboxHasEmail = "mailboxHasEmail"
 )

@@ -59,6 +59,7 @@ func init() {
 		"PushSubscription/set": {jmap.CapabilityCore, methodPushSubscriptionSet},
 		"Mailbox/get":          {jmap.CapabilityMail, methodMailboxGet},
 		"Mailbox/changes":      {jmap.CapabilityMail, methodMailboxChanges},
+		"Mailbox/set":          {jmap.CapabilityMail, methodMailboxSet},
 		"Email/get":            {jmap.CapabilityMail, methodEmailGet},
 		"Email/changes":        {jmap.CapabilityMail, methodEmailChanges},
 		"Email/set":            {jmap.CapabilityMail, methodEmailSet},

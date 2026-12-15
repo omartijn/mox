@@ -127,13 +127,6 @@ func (ar *apiRequest) xparseEmailPatch(tx *bstore.Tx, m store.Message, patch map
 	kws := emailKeywords(m)
 	mailboxes := map[string]bool{formatID(prefixMailbox, m.MailboxID): true}
 
-	isTrue := func(v json.RawMessage) bool {
-		return string(v) == "true"
-	}
-	isNull := func(v json.RawMessage) bool {
-		return string(v) == "null"
-	}
-
 	for _, path := range paths {
 		v := patch[path]
 		prop, sub, hasSub := strings.Cut(path, "/")

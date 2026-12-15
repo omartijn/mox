@@ -278,3 +278,13 @@ func xcheckSetSize[C any, U any](create map[string]C, update map[string]U, destr
 		xmethodErrorf(jmap.ErrorRequestTooLarge, "too many objects, %d, max %d", n, maxObjectsInSet)
 	}
 }
+
+// isTrue returns whether a JSON value is true.
+func isTrue(v json.RawMessage) bool {
+	return string(v) == "true"
+}
+
+// isNull returns whether a JSON value is null.
+func isNull(v json.RawMessage) bool {
+	return string(v) == "null"
+}

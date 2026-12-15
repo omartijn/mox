@@ -95,6 +95,75 @@ func xmailboxThreadCounts(tx *bstore.Tx, mailboxID int64) (total, unread int64) 
 	return
 }
 
+// mailboxInfo is account-wide information needed to represent mailboxes in JMAP.
+type mailboxInfo struct {
+	roles      map[int64]string
+	subscribed map[string]bool
+}
+
+// xmailboxInfo returns all mailboxes, sorted by id, and the information needed to
+// represent them in JMAP.
+func xmailboxInfo(tx *bstore.Tx) ([]store.Mailbox, mailboxInfo) {
+	// We need all mailboxes to determine roles.
+	mailboxes, err := bstore.QueryTx[store.Mailbox](tx).FilterEqual("Expunged", false).SortAsc("ID").List()
+	if err != nil {
+		panic(fmt.Errorf("listing mailboxes: %v", err))
+	}
+
+	subscriptions, err := bstore.QueryTx[store.Subscription](tx).List()
+	if err != nil {
+		panic(fmt.Errorf("listing subscriptions: %v", err))
+	}
+	subscribed := map[string]bool{}
+	for _, s := range subscriptions {
+		subscribed[s.Name] = true
+	}
+	return mailboxes, mailboxInfo{mailboxRoles(mailboxes), subscribed}
+}
+
+// mailboxRights returns the rights for a mailbox. Personal account only, all
+// rights, except that Inbox cannot be renamed or removed. ../rfc/8621:627
+func mailboxRights(mb store.Mailbox) jmap.MailboxRights {
+	return jmap.MailboxRights{
+		MayReadItems:   true,
+		MayAddItems:    true,
+		MayRemoveItems: true,
+		MaySetSeen:     true,
+		MaySetKeywords: true,
+		MayCreateChild: true,
+		MayRename:      mb.Name != "Inbox",
+		MayDelete:      mb.Name != "Inbox",
+		MaySubmit:      true,
+	}
+}
+
+// xjmapMailbox returns the JMAP representation of a mailbox. Thread counts are
+// only calculated if threadCounts is set.
+func (info mailboxInfo) xjmapMailbox(tx *bstore.Tx, mb store.Mailbox, threadCounts bool) jmap.Mailbox {
+	jmb := jmap.Mailbox{
+		ID:   formatID(prefixMailbox, mb.ID),
+		Name: path.Base(mb.Name),
+		// Sort order is not stored. Clients typically sort by role and name.
+		SortOrder: 0,
+		// todo: unreadEmails should also exclude messages with $draft. ../rfc/8621:567
+		TotalEmails:  mb.Total,
+		UnreadEmails: mb.Unread,
+		MyRights:     mailboxRights(mb),
+		IsSubscribed: info.subscribed[mb.Name],
+	}
+	if mb.ParentID != 0 {
+		pid := formatID(prefixMailbox, mb.ParentID)
+		jmb.ParentID = &pid
+	}
+	if role, ok := info.roles[mb.ID]; ok {
+		jmb.Role = &role
+	}
+	if threadCounts {
+		jmb.TotalThreads, jmb.UnreadThreads = xmailboxThreadCounts(tx, mb.ID)
+	}
+	return jmb
+}
+
 // methodMailboxGet implements Mailbox/get. ../rfc/8621:735
 func methodMailboxGet(ar *apiRequest, args json.RawMessage) any {
 	var req jmap.GetRequest
@@ -117,27 +186,13 @@ func methodMailboxGet(ar *apiRequest, args json.RawMessage) any {
 	ar.xdbread(func(tx *bstore.Tx) {
 		resp.State = formatState(xmailboxState(tx))
 
-		// We need all mailboxes to determine roles.
-		mailboxes, err := bstore.QueryTx[store.Mailbox](tx).FilterEqual("Expunged", false).SortAsc("ID").List()
-		if err != nil {
-			panic(fmt.Errorf("listing mailboxes: %v", err))
-		}
+		mailboxes, info := xmailboxInfo(tx)
 		if req.IDs == nil && len(mailboxes) > maxObjectsInGet {
 			xmethodErrorf(jmap.ErrorRequestTooLarge, "too many mailboxes, max %d, request by id", maxObjectsInGet)
 		}
-		roles := mailboxRoles(mailboxes)
 		byID := map[int64]store.Mailbox{}
 		for _, mb := range mailboxes {
 			byID[mb.ID] = mb
-		}
-
-		subscriptions, err := bstore.QueryTx[store.Subscription](tx).List()
-		if err != nil {
-			panic(fmt.Errorf("listing subscriptions: %v", err))
-		}
-		subscribed := map[string]bool{}
-		for _, s := range subscriptions {
-			subscribed[s.Name] = true
 		}
 
 		var l []store.Mailbox
@@ -155,38 +210,7 @@ func methodMailboxGet(ar *apiRequest, args json.RawMessage) any {
 		}
 
 		for _, mb := range l {
-			jmb := jmap.Mailbox{
-				ID:   formatID(prefixMailbox, mb.ID),
-				Name: path.Base(mb.Name),
-				// Sort order is not stored. Clients typically sort by role and name.
-				SortOrder: 0,
-				// todo: unreadEmails should also exclude messages with $draft. ../rfc/8621:567
-				TotalEmails:  mb.Total,
-				UnreadEmails: mb.Unread,
-				// Personal account only, all rights. ../rfc/8621:627
-				MyRights: jmap.MailboxRights{
-					MayReadItems:   true,
-					MayAddItems:    true,
-					MayRemoveItems: true,
-					MaySetSeen:     true,
-					MaySetKeywords: true,
-					MayCreateChild: true,
-					MayRename:      mb.Name != "Inbox",
-					MayDelete:      mb.Name != "Inbox",
-					MaySubmit:      true,
-				},
-				IsSubscribed: subscribed[mb.Name],
-			}
-			if mb.ParentID != 0 {
-				pid := formatID(prefixMailbox, mb.ParentID)
-				jmb.ParentID = &pid
-			}
-			if role, ok := roles[mb.ID]; ok {
-				jmb.Role = &role
-			}
-			if needThreadCounts {
-				jmb.TotalThreads, jmb.UnreadThreads = xmailboxThreadCounts(tx, mb.ID)
-			}
+			jmb := info.xjmapMailbox(tx, mb, needThreadCounts)
 			resp.List = append(resp.List, filterProperties(jmb, properties))
 		}
 	})

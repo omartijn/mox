@@ -484,7 +484,7 @@ See https://pkg.go.dev/github.com/mjl-/sconf for details.
 
 			# JMAP, the HTTP/JSON-based email access protocol, with HTTPS (requires a TLS
 			# config). Default path is /jmap/. Requests for /.well-known/jmap are redirected
-			# to the path. Work in progress, not yet usable by email clients. (optional)
+			# to the path. (optional)
 			JMAPHTTPS:
 				Enabled: false
 
